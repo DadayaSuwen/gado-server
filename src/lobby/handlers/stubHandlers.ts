@@ -30,12 +30,13 @@ export function registerStubHandlers(
       // on a skin/hero purchase crashes UIHeroSkinView.lua:114 (nil self.AnimWrap).
       const payload: Record<string, unknown> = {};
       if (heroBought.length > 0) {
+        // Omit `equipedAnim` here: HeroSkinManager:OnHeroInfoUpdate (line 253) sets
+        // `isUpdateAnimUI = true` whenever `equipedAnim ~= nil`, crashing UIHeroSkinView.lua:114.
         payload.heroInfo = heroBought.map((heroId) => ({
           heroId,
           isUnlock: true,
           isPublish: true,
           equipedSkin: heroId,
-          equipedAnim: {},
           inningCount: 0,
           inningWinCount: 0,
         }));

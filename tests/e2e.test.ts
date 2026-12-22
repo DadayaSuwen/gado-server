@@ -736,6 +736,7 @@ describe('End-to-end 2-player online battle flow', () => {
       const baseHeroPush = await baseHeroPushPromise;
       assert.equal(baseHeroPush.body.heroAnimInfo, undefined);
       assert.ok(Array.isArray(baseHeroPush.body.heroInfo));
+      assert.equal((baseHeroPush.body.heroInfo as Array<{ equipedAnim?: unknown }>)[0].equipedAnim, undefined);
       const buyEmoji = await tcp1.request(ROUTES.buyItem, { itemId: 61001, currencyId: 50001 });
       assert.equal(buyEmoji.code, 0);
       assert.ok((buyEmoji.emojiInfo as Array<{ emojiId: number }>).some((x) => x.emojiId === 61001));
