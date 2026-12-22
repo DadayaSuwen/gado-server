@@ -1,5 +1,9 @@
 import type { Logger } from '../config.js';
-import type { BattleRecordRepository, UserRepository } from '../db/repositories/types.js';
+import type {
+  BattleRecordRepository,
+  RankingRepository,
+  UserRepository,
+} from '../db/repositories/types.js';
 import { PUSH_EVENTS } from '../protocol/routes.js';
 
 export interface BattleRoomMeta {
@@ -45,6 +49,7 @@ export class BattleRoom {
     private readonly logger: Logger,
     private readonly users: UserRepository,
     private readonly battles: BattleRecordRepository,
+    private readonly rankings?: RankingRepository,
   ) {
     this.meta = meta;
   }
@@ -146,16 +151,14 @@ export class BattleRoom {
       });
 
       if (winnerUserId > 0) {
-        this.users.recordMatchOutcome(
-          this.meta.redUserId,
-          this.meta.redHeroIds ?? [],
-          winnerUserId === this.meta.redUserId,
-        );
-        this.users.recordMatchOutcome(
-          this.meta.blueUserId,
-          this.meta.blueHeroIds ?? [],
-          winnerUserId === this.meta.blueUserId,
-        );
+        const redWon = winnerUserId === this.meta.redUserId;
+        const blueWon = winnerUserId === this.meta.blueUserId;
+        this.users.recordMatchOutcome(this.meta.redUserId, this.meta.redHeroIds ?? [], redWon);
+        this.users.recordMatchOutcome(this.meta.blueUserId, this.meta.blueHeroIds ?? [], blueWon);
+        if (this.rankings && this.meta.matchType === 6) {
+          this.rankings.recordMatch(this.meta.redUserId, redWon);
+          this.rankings.recordMatch(this.meta.blueUserId, blueWon);
+        }
       }
     } catch (err) {
       this.logger.error('Failed to persist battle record', {

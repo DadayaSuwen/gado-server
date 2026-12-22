@@ -96,6 +96,8 @@ export interface UserRepository {
   equipHeroSkin(userId: number, heroId: number, skinId: number): void;
   equipHeroAnim(userId: number, heroId: number, animId: number, subtype?: number): void;
   recordMatchOutcome(userId: number, heroIds: number[], won: boolean): void;
+  addCurrency(userId: number, deltas: Record<string, number>): Record<string, number> | null;
+  spendCurrency(userId: number, currencyId: number, amount: number): Record<string, number> | null;
   searchByNameOrId(query: string, limit?: number): UserRecord[];
 }
 
@@ -183,4 +185,112 @@ export interface ChatRepository {
   getLatestWorldMsgId(): number;
   listWorld(limit?: number): ChatMessageRecord[];
   listFriendChannelsForUser(userId: number, limitPerChannel?: number): ChatMessageRecord[];
+}
+
+export interface AchievementItem {
+  achieveId: number;
+  status: number; // 0=Progressing, 1=Complete, 2=Received
+  progress: number;
+  maxProgress: number;
+}
+
+export interface AchievementState {
+  achievePoint: number;
+  maxShowSlot: number;
+  unlockShowSlot: number;
+  achieveShowSlotList: number[];
+  achieveList: AchievementItem[];
+}
+
+export interface DailyInfoState {
+  checkInAcitivty: boolean;
+  claimedIds: number[];
+}
+
+export interface UserMetaRecord {
+  userId: number;
+  ownedSkins: number[];
+  ownedAnims: number[];
+  ownedEmojis: number[];
+  ownedOrnaments: number[];
+  ownedUiAnims: number[];
+  ownedAvatars: number[];
+  ownedFrames: number[];
+  uiAnimSettingInfo: Record<string, number>;
+  equippedOrnaments: Array<{ heroId: number; oid: number }>;
+  achievement: AchievementState;
+  dailyInfo: DailyInfoState;
+  customTimes: number;
+}
+
+export interface UserMetaRepository {
+  getOrCreate(userId: number): UserMetaRecord;
+  update(userId: number, patch: Partial<Omit<UserMetaRecord, 'userId'>>): UserMetaRecord;
+  addOwnedItem(userId: number, itemId: number): UserMetaRecord;
+  incrementCustomTimes(userId: number): number;
+}
+
+export interface MailAttachment {
+  itemId: number;
+  count: number;
+}
+
+export interface MailRecord {
+  mailId: number;
+  userId: number;
+  title: string;
+  content: string;
+  attachments: MailAttachment[];
+  isRead: boolean;
+  isClaimed: boolean;
+  createdAt: number;
+}
+
+export interface MailRepository {
+  listByUser(userId: number): MailRecord[];
+  findById(mailId: number): MailRecord | null;
+  create(userId: number, title: string, content: string, attachments?: MailAttachment[]): MailRecord;
+  ensureWelcomeMail(userId: number): MailRecord[];
+  markRead(userId: number, mailId: number): MailRecord | null;
+  claimAttachment(userId: number, mailId: number): { mail: MailRecord | null; attachments: MailAttachment[] };
+  delete(userId: number, mailId: number): boolean;
+}
+
+export interface RankingRecord {
+  seasonId: number;
+  userId: number;
+  rankLevel: number;
+  stars: number;
+  score: number;
+  inningCount: number;
+  inningWinCount: number;
+}
+
+export interface RankingRepository {
+  getOrCreate(userId: number, seasonId?: number): RankingRecord;
+  recordMatch(userId: number, won: boolean, seasonId?: number): RankingRecord;
+  listTopBySeason(seasonId?: number, limit?: number): RankingRecord[];
+  settleSeason(seasonId: number): RankingRecord[];
+}
+
+export interface AnnouncementRecord {
+  anncId: number;
+  type: number;
+  group: number;
+  index: number;
+  autoopen: string;
+  title: string;
+  content: string;
+  button: Record<string, unknown>;
+}
+
+export interface AnnouncementRepository {
+  listEnabled(): AnnouncementRecord[];
+}
+
+export interface ReportRepository {
+  create(reporterId: number, targetId: number, reason: string): number;
+  isBanned(userId: number): boolean;
+  banUser(userId: number, reason: string, durationSec?: number): void;
+  unbanUser(userId: number): void;
 }

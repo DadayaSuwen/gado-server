@@ -132,6 +132,52 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS idx_chat_ch ON chat_messages(ch_id, ch_key, msg_id);
   `,
+  `
+  CREATE TABLE IF NOT EXISTS user_meta (
+    user_id INTEGER PRIMARY KEY,
+    owned_skins_json TEXT NOT NULL DEFAULT '[]',
+    owned_anims_json TEXT NOT NULL DEFAULT '[]',
+    owned_emojis_json TEXT NOT NULL DEFAULT '[]',
+    owned_ornaments_json TEXT NOT NULL DEFAULT '[]',
+    owned_ui_anims_json TEXT NOT NULL DEFAULT '[]',
+    owned_avatars_json TEXT NOT NULL DEFAULT '[30001]',
+    owned_frames_json TEXT NOT NULL DEFAULT '[40001]',
+    ui_anim_setting_json TEXT NOT NULL DEFAULT '{}',
+    equipped_ornaments_json TEXT NOT NULL DEFAULT '[]',
+    achieve_json TEXT NOT NULL DEFAULT '{"achievePoint":0,"maxShowSlot":3,"unlockShowSlot":1,"achieveShowSlotList":[0],"achieveList":[]}',
+    daily_info_json TEXT NOT NULL DEFAULT '{"checkInAcitivty":false,"claimedIds":[]}',
+    custom_times INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS reports (
+    report_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reporter_id INTEGER NOT NULL,
+    target_id INTEGER NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS announcements (
+    annc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type INTEGER NOT NULL DEFAULT 2,
+    grp INTEGER NOT NULL DEFAULT 1,
+    idx INTEGER NOT NULL DEFAULT 1,
+    autoopen TEXT NOT NULL DEFAULT '0',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    button_json TEXT NOT NULL DEFAULT '{"config":"0|1;知道了"}',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS banned_users (
+    user_id INTEGER PRIMARY KEY,
+    reason TEXT NOT NULL DEFAULT '',
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  INSERT INTO announcements (type, grp, idx, autoopen, title, content, button_json, enabled, created_at)
+  SELECT 2, 1, 1, '0', '欢迎来到鬼斗自建私服', '私服已支持好友联机、快速匹配、世界与私聊、冒险存档、邮件、排行榜、商店与成就系统。祝玩得开心！', '{"config":"0|1;知道了"}', 1, 1700000000
+  WHERE NOT EXISTS (SELECT 1 FROM announcements);
+  `,
 ];
 
 export class GameDatabase {

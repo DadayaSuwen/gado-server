@@ -385,6 +385,38 @@ export class SqliteUserRepository implements UserRepository {
     }
   }
 
+  public addCurrency(userId: number, deltas: Record<string, number>): Record<string, number> | null {
+    const current = this.findById(userId);
+    if (!current) return null;
+    const copperDelta = Math.floor(deltas['50001'] ?? 0);
+    const diamondDelta = Math.floor(deltas['50002'] ?? 0);
+    const expDelta = Math.floor(deltas['50003'] ?? 0);
+    this.db
+      .prepare('UPDATE users SET copper = MAX(0, copper + ?), diamond = MAX(0, diamond + ?), exp = MAX(0, exp + ?) WHERE user_id = ?')
+      .run(copperDelta, diamondDelta, expDelta, userId);
+    return this.findById(userId)?.currency ?? null;
+  }
+
+  public spendCurrency(userId: number, currencyId: number, amount: number): Record<string, number> | null {
+    const current = this.findById(userId);
+    if (!current) return null;
+    const cost = Math.max(0, Math.floor(amount));
+    if (cost === 0) return current.currency;
+    if (currencyId === 50001) {
+      const res = this.db
+        .prepare('UPDATE users SET copper = copper - ? WHERE user_id = ? AND copper >= ?')
+        .run(cost, userId, cost);
+      return Number(res.changes) > 0 ? this.findById(userId)!.currency : null;
+    }
+    if (currencyId === 50002) {
+      const res = this.db
+        .prepare('UPDATE users SET diamond = diamond - ? WHERE user_id = ? AND diamond >= ?')
+        .run(cost, userId, cost);
+      return Number(res.changes) > 0 ? this.findById(userId)!.currency : null;
+    }
+    return current.currency;
+  }
+
   public searchByNameOrId(query: string, limit = 20): UserRecord[] {
     const trimmed = query.trim();
     if (trimmed === '') return [];

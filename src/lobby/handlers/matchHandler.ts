@@ -1,5 +1,11 @@
-import type { ChatRepository, UserRepository } from '../../db/repositories/types.js';
-import { ROUTES } from '../../protocol/routes.js';
+import type {
+  ChatRepository,
+  RankingRepository,
+  UserMetaRepository,
+  UserRepository,
+} from '../../db/repositories/types.js';
+import { PUSH_EVENTS, ROUTES } from '../../protocol/routes.js';
+import { buildRankingTops, serializeRankingRecord } from '../payloads.js';
 import type { RoomManager } from '../roomManager.js';
 import type { LobbyServer } from '../session.js';
 import { broadcastWorldRoomInvite } from './chatHandler.js';
@@ -9,6 +15,8 @@ export function registerMatchHandlers(
   rooms: RoomManager,
   users: UserRepository,
   chats: ChatRepository,
+  rankings: RankingRepository,
+  meta: UserMetaRepository,
 ): void {
   lobby.registerHandler(ROUTES.createRoom, (session, msg) => {
     if (session.userId === null) return { code: 401, errMsg: '未登录' };
@@ -116,7 +124,18 @@ export function registerMatchHandlers(
     return { code: 0, roomId: room.roomId };
   });
   lobby.registerHandler(ROUTES.showNewSeason, () => ({ code: 0, isNewSeason: false }));
-  lobby.registerHandler(ROUTES.initRankingInfo, () => ({ code: 0, rankingInfo: [], rankingTopInfo: [] }));
-  lobby.registerHandler(ROUTES.getRankingTop, () => ({ code: 0, rankingTopInfo: [] }));
+  lobby.registerHandler(ROUTES.initRankingInfo, (session) => {
+    if (session.userId === null) return { code: 401, errMsg: '未登录' };
+    const rec = rankings.getOrCreate(session.userId);
+    const rankingInfo = [serializeRankingRecord(rec)];
+    const tops = buildRankingTops([1, 2, 3, 4, 5], users, rankings, meta, session.userId);
+    session.push(PUSH_EVENTS.onRankingInfoUpdate, { tops });
+    return { code: 0, rankingInfo, rankingTopInfo: tops, tops };
+  });
+  lobby.registerHandler(ROUTES.getRankingTop, (session) => {
+    if (session.userId === null) return { code: 401, errMsg: '未登录' };
+    const tops = buildRankingTops([1, 2, 3, 4, 5], users, rankings, meta, session.userId);
+    return { code: 0, rankingTopInfo: tops, tops };
+  });
   lobby.registerHandler(ROUTES.matchAiEnd, () => ({ code: 0 }));
 }

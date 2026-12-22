@@ -1,6 +1,10 @@
 import dgram, { type RemoteInfo } from 'node:dgram';
 import type { Logger, ServerConfig } from '../config.js';
-import type { BattleRecordRepository, UserRepository } from '../db/repositories/types.js';
+import type {
+  BattleRecordRepository,
+  RankingRepository,
+  UserRepository,
+} from '../db/repositories/types.js';
 import { KcpSession, parseKcpConv } from '../protocol/kcp.js';
 import {
   decodeMessage,
@@ -40,6 +44,7 @@ export class KcpBattleServer {
     private readonly logger: Logger,
     private readonly users: UserRepository,
     private readonly battles: BattleRecordRepository,
+    private readonly rankings?: RankingRepository,
   ) {
     this.socket = dgram.createSocket('udp4');
     this.socket.on('message', (msg, rinfo) => this.handleDatagram(msg, rinfo));
@@ -74,6 +79,7 @@ export class KcpBattleServer {
       this.logger,
       this.users,
       this.battles,
+      this.rankings,
     );
     this.rooms.set(meta.conv, room);
     return room;

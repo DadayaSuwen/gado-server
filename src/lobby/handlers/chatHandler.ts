@@ -1,4 +1,9 @@
-import type { ChatMessageRecord, ChatRepository, UserRepository } from '../../db/repositories/types.js';
+import type {
+  ChatMessageRecord,
+  ChatRepository,
+  ReportRepository,
+  UserRepository,
+} from '../../db/repositories/types.js';
 import { PUSH_EVENTS, ROUTES } from '../../protocol/routes.js';
 import type { LobbyServer } from '../session.js';
 import { buildClientUserSummary, type ClientUserSummary } from '../userSummary.js';
@@ -103,6 +108,7 @@ export function registerChatHandlers(
   lobby: LobbyServer,
   users: UserRepository,
   chats: ChatRepository,
+  reports: ReportRepository,
 ): void {
   lobby.registerHandler(ROUTES.getLatestChatMsgId, () => {
     const latest = chats.getLatestWorldMsgId();
@@ -228,5 +234,13 @@ export function registerChatHandlers(
     return { code: 0, chatMsgId: saved.msgId };
   });
 
-  lobby.registerHandler(ROUTES.tipOff, () => ({ code: 0 }));
+  lobby.registerHandler(ROUTES.tipOff, (session, msg) => {
+    if (session.userId === null) return { code: 401, errMsg: '未登录' };
+    const targetId = Number(msg.body.userId ?? msg.body.targetUserId) || 0;
+    const reason = String(msg.body.reason ?? msg.body.content ?? 'in-game report');
+    if (targetId > 0) {
+      reports.create(session.userId, targetId, reason);
+    }
+    return { code: 0 };
+  });
 }

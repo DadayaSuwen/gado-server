@@ -33,6 +33,7 @@ export const ROUTES = {
   equipOrnament: 'connector.userHandler.equipOrnament',
   unlockAchieveShowSlot: 'connector.userHandler.unlockAchieveShowSlot',
   editEmojiSetting: 'connector.userHandler.editEmojiSetting',
+  editUIAnimSetting: 'connector.userHandler.editUIAnimSetting',
   selectBattleServer: 'connector.userHandler.selectBattleServer',
   getGiftPackageInfo: 'connector.userHandler.getGiftPackageInfo',
 
@@ -138,4 +139,10 @@ export const PUSH_EVENTS = {
   onChatInfo: 'onChatInfo',
   onChatInfoDelete: 'onChatInfoDelete',
   onStoryInfo: 'onStoryInfo',
+  onRankingInfoUpdate: 'onRankingInfoUpdate',
+  onMailUpdate: 'onMailUpdate',
+  onMailDelete: 'onMailDelete',
+  onAchievementUpdate: 'onAchievementUpdate',
+  onCurrencyUpdate: 'onCurrencyUpdate',
+  onGiftPackageInfoUpdate: 'onGiftPackageInfoUpdate',
 } as const;

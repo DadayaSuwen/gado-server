@@ -3,6 +3,10 @@ import { GameDatabase } from './db/database.js';
 import { SqliteBattleRecordRepository } from './db/repositories/battleRepo.js';
 import { SqliteChatRepository } from './db/repositories/chatRepo.js';
 import { SqliteFriendRepository } from './db/repositories/friendRepo.js';
+import { SqliteMailRepository } from './db/repositories/mailRepo.js';
+import { SqliteUserMetaRepository } from './db/repositories/metaRepo.js';
+import { SqliteAnnouncementRepository, SqliteReportRepository } from './db/repositories/opsRepo.js';
+import { SqliteRankingRepository } from './db/repositories/rankingRepo.js';
 import { SqliteUserRepository } from './db/repositories/userRepo.js';
 import { HttpGateway } from './http/server.js';
 import { KcpBattleServer } from './kcp/server.js';
@@ -17,6 +21,11 @@ export interface GadoServerInstance {
   friends: SqliteFriendRepository;
   battles: SqliteBattleRecordRepository;
   chats: SqliteChatRepository;
+  meta: SqliteUserMetaRepository;
+  mails: SqliteMailRepository;
+  rankings: SqliteRankingRepository;
+  announcements: SqliteAnnouncementRepository;
+  reports: SqliteReportRepository;
   httpGateway: HttpGateway;
   lobbyServer: LobbyServer;
   kcpServer: KcpBattleServer;
@@ -38,12 +47,18 @@ export async function startServer(overrides: Partial<ServerConfig> = {}): Promis
   const friends = new SqliteFriendRepository(db.db);
   const battles = new SqliteBattleRecordRepository(db.db);
   const chats = new SqliteChatRepository(db.db);
+  const meta = new SqliteUserMetaRepository(db.db);
+  const mails = new SqliteMailRepository(db.db);
+  const rankings = new SqliteRankingRepository(db.db);
+  const announcements = new SqliteAnnouncementRepository(db.db);
+  const reports = new SqliteReportRepository(db.db);
 
   const kcpServer = new KcpBattleServer(
     config,
     createLogger(config.logLevel, 'KCP'),
     users,
     battles,
+    rankings,
   );
   const kcpPort = await kcpServer.listen();
   const runtimeConfig: ServerConfig = { ...config, kcpPort };
@@ -67,6 +82,11 @@ export async function startServer(overrides: Partial<ServerConfig> = {}): Promis
     friends,
     battles,
     chats,
+    meta,
+    mails,
+    rankings,
+    announcements,
+    reports,
     rooms: roomManager,
     kcpServer,
   });
@@ -75,6 +95,8 @@ export async function startServer(overrides: Partial<ServerConfig> = {}): Promis
     config: runtimeConfig,
     logger: createLogger(config.logLevel, 'HTTP'),
     users,
+    announcements,
+    reports,
     getStats: () => ({
       onlineUsers: lobbyServer.onlineUserCount,
       activeRooms: roomManager.activeRoomCount,
@@ -111,6 +133,11 @@ export async function startServer(overrides: Partial<ServerConfig> = {}): Promis
     friends,
     battles,
     chats,
+    meta,
+    mails,
+    rankings,
+    announcements,
+    reports,
     httpGateway,
     lobbyServer,
     kcpServer,

@@ -15,6 +15,7 @@ export interface ServerConfig {
   frameIntervalMs: number;
   heartbeatIntervalSec: number;
   kcpContinueWaitSec: number;
+  adminToken: string;
   logLevel: LogLevel;
 }
 
@@ -48,6 +49,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     frameIntervalMs: overrides.frameIntervalMs ?? parseIntEnv(env.FRAME_INTERVAL_MS, 50),
     heartbeatIntervalSec: overrides.heartbeatIntervalSec ?? parseIntEnv(env.HEARTBEAT_INTERVAL_SEC, 30),
     kcpContinueWaitSec: overrides.kcpContinueWaitSec ?? parseIntEnv(env.KCP_CONTINUE_WAIT_SEC, 10),
+    adminToken: overrides.adminToken ?? env.ADMIN_TOKEN ?? '',
     logLevel: overrides.logLevel ?? parseLogLevel(env.LOG_LEVEL),
   };
 }

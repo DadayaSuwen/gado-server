@@ -1,16 +1,33 @@
 import type { ServerConfig } from '../../config.js';
-import type { FriendRepository, UserRecord, UserRepository } from '../../db/repositories/types.js';
+import type {
+  AnnouncementRepository,
+  FriendRepository,
+  MailRepository,
+  RankingRepository,
+  UserMetaRepository,
+  UserRecord,
+  UserRepository,
+} from '../../db/repositories/types.js';
 import type { KcpBattleServer } from '../../kcp/server.js';
 import { ROUTES } from '../../protocol/routes.js';
+import { serializeMail, serializeRankingRecord } from '../payloads.js';
 import type { RoomManager } from '../roomManager.js';
 import type { LobbyServer, LobbySession } from '../session.js';
 import { buildStoryInfoArray } from '../userSummary.js';
 import { buildFriendBundle, notifyFriendsStatusChange, type FriendBundle } from './friendHandler.js';
 
+export interface EntryContext {
+  meta?: UserMetaRepository;
+  mails?: MailRepository;
+  rankings?: RankingRepository;
+  announcements?: AnnouncementRepository;
+}
+
 export function buildEntryPayload(
   user: UserRecord,
   config: ServerConfig,
   friendPayload?: FriendBundle,
+  ctx?: EntryContext,
 ): Record<string, unknown> {
   const rawGuide = typeof user.guideInfo.raw === 'string' ? user.guideInfo.raw : '-1;1;2;';
   const guideInfo = rawGuide.split(';').includes('-1') ? rawGuide : `-1;${rawGuide}`;
@@ -19,6 +36,12 @@ export function buildEntryPayload(
   const teachInfo = typeof user.teachInfo.raw === 'string' ? user.teachInfo.raw : '';
   const totalInnings = user.heroes.reduce((sum, h) => sum + h.inningCount, 0);
   const totalWins = user.heroes.reduce((sum, h) => sum + h.inningWinCount, 0);
+
+  const meta = ctx?.meta?.getOrCreate(user.userId);
+  const mails = ctx?.mails ? ctx.mails.ensureWelcomeMail(user.userId).map(serializeMail) : [];
+  const rankingRec = ctx?.rankings?.getOrCreate(user.userId);
+  const rankingInfo = rankingRec ? [serializeRankingRecord(rankingRec)] : [];
+  const announcement = ctx?.announcements ? ctx.announcements.listEnabled() : [];
 
   return {
     code: 0,
@@ -45,7 +68,14 @@ export function buildEntryPayload(
         onlineTime: 0,
       },
     },
-    avatarInfo: user.avatarInfo,
+    avatarInfo: {
+      avatar: {
+        ...user.avatarInfo.avatar,
+        customTimes: meta?.customTimes ?? 0,
+      },
+      sysAvatarList: meta?.ownedAvatars ?? [30001],
+      sysAvatarFrameList: meta?.ownedFrames ?? [40001],
+    },
     videoSettings: user.videoSettings,
     audioSettings: user.audioSettings,
     generalSettings: user.generalSettings,
@@ -53,16 +83,17 @@ export function buildEntryPayload(
     emojiSettingInfo: user.emojiSettingInfo,
     currency: user.currency,
     weeklyInfo: { matchGold: 0 },
+    dailyInfo: meta?.dailyInfo ?? { checkInAcitivty: false, claimedIds: [] },
     dobi: { todayAdCount: 0, timestamp: Math.floor(Date.now() / 1000) },
     heroInfo: user.heroes,
-    heroSkinInfo: [],
-    heroAnimInfo: [],
-    emojiInfo: [],
-    ornamentsInfo: [],
-    uiAnimInfo: [],
-    uiAnimSettingInfo: {},
+    heroSkinInfo: meta?.ownedSkins ?? [],
+    heroAnimInfo: meta?.ownedAnims ?? [],
+    emojiInfo: meta?.ownedEmojis ?? [],
+    ornamentsInfo: meta?.equippedOrnaments ?? [],
+    uiAnimInfo: meta?.ownedUiAnims ?? [],
+    uiAnimSettingInfo: meta?.uiAnimSettingInfo ?? {},
     arenaInfo: user.arenaInfo,
-    rankingInfo: [],
+    rankingInfo,
     battleServers: [
       {
         name: 'cn-1',
@@ -79,8 +110,8 @@ export function buildEntryPayload(
         port: config.kcpPort,
       },
     ],
-    announcement: [],
-    mails: [],
+    announcement,
+    mails,
     shopInfo: {
       hero: [],
       heroSkin: [],
@@ -88,13 +119,14 @@ export function buildEntryPayload(
       emoji: [],
       uiAnim: [],
     },
-    achievement: {
+    achievement: meta?.achievement ?? {
       achievePoint: 0,
       maxShowSlot: 3,
-      showSlot: [],
-      list: [],
+      unlockShowSlot: 1,
+      achieveShowSlotList: [0],
+      achieveList: [],
     },
-    achievementInfo: [],
+    achievementInfo: meta?.achievement.achieveList ?? [],
     dobiInfo: {},
     guideInfo,
     remindInfo,
@@ -119,6 +151,7 @@ export function registerEntryHandlers(
   rooms: RoomManager,
   kcpServer: KcpBattleServer,
   config: ServerConfig,
+  ctx?: EntryContext,
 ): void {
   lobby.registerHandler(ROUTES.tcpEntry, (session: LobbySession, msg) => {
     const rawUserId = msg.body.userId;
@@ -148,7 +181,7 @@ export function registerEntryHandlers(
         })}`,
       );
     }
-    return buildEntryPayload(user, config, buildFriendBundle(user.userId, users, friends, lobby));
+    return buildEntryPayload(user, config, buildFriendBundle(user.userId, users, friends, lobby), ctx);
   });
 
   lobby.registerHandler(ROUTES.getUserCount, () => {

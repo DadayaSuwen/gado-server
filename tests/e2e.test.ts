@@ -296,7 +296,10 @@ describe('End-to-end 2-player online battle flow', () => {
 
       const annRes = await fetch(`${httpBase}/announcement?channelId=8&deviceId=dev-p1`);
       assert.equal(annRes.status, 200);
-      assert.deepEqual(await annRes.json(), { code: 0, announcement: [] });
+      const annJson = (await annRes.json()) as { code: number; announcement: Array<{ autoopen: string }> };
+      assert.equal(annJson.code, 0);
+      assert.ok(annJson.announcement.length >= 1);
+      assert.equal(annJson.announcement[0].autoopen, '0');
 
       const errLogRes = await fetch(`${httpBase}/errorLog`, {
         method: 'POST',
@@ -647,6 +650,113 @@ describe('End-to-end 2-player online battle flow', () => {
       tcp1?.close();
       tcp2?.close();
       tcp1Reload?.close();
+      await srv.stop();
+    }
+  });
+
+  it('supports ranking, mail, achievements, shop, check-in, custom avatar upload, reports, and gated admin ban', async () => {
+    const srv = await startServer({
+      publicHost: '127.0.0.1',
+      bindHost: '127.0.0.1',
+      httpPort: 0,
+      tcpPort: 0,
+      kcpPort: 0,
+      dbPath: ':memory:',
+      adminToken: 'test-secret-token',
+      logLevel: 'error',
+    });
+
+    const httpBase = `http://127.0.0.1:${srv.ports.http}`;
+    let tcp1: TestTcpClient | undefined;
+    try {
+      const login1 = (await (await fetch(`${httpBase}/login?deviceId=full-p1&accType=1`)).json()) as {
+        userId: number;
+      };
+      const login2 = (await (await fetch(`${httpBase}/login?deviceId=full-p2&accType=1`)).json()) as {
+        userId: number;
+      };
+
+      tcp1 = await TestTcpClient.connect('127.0.0.1', srv.ports.tcp);
+      const entry = await tcp1.request(ROUTES.tcpEntry, { userId: login1.userId, deviceId: 'full-p1' });
+      assert.equal(entry.code, 0);
+
+      // 1. Welcome mail -> read -> claim -> delete
+      const mails = entry.mails as Array<{ mailId: number; isUnread: boolean; isReceived: boolean }>;
+      assert.ok(mails.length >= 1);
+      const welcomeMailId = mails[0].mailId;
+      assert.equal(mails[0].isUnread, true);
+      assert.equal((await tcp1.request(ROUTES.readMail, { mailId: welcomeMailId })).code, 0);
+      assert.equal((await tcp1.request(ROUTES.receiveMailAttachment, { mailId: welcomeMailId })).code, 0);
+      assert.equal((await tcp1.request(ROUTES.deleteMail, { mailId: welcomeMailId })).code, 0);
+
+      // 2. Achievement claim + show slot + unlock slot
+      const achClaim = await tcp1.request(ROUTES.receiveReward, { id: 101 });
+      assert.equal(achClaim.code, 0);
+      assert.equal(srv.meta.getOrCreate(login1.userId).achievement.achievePoint, 1);
+      assert.equal((await tcp1.request(ROUTES.equipShowSlot, { achieveShowSlotList: [101] })).code, 0);
+      assert.equal((await tcp1.request(ROUTES.unlockAchieveShowSlot, {})).code, 0);
+      assert.equal(srv.meta.getOrCreate(login1.userId).achievement.unlockShowSlot, 2);
+
+      // 3. 7-day check-in
+      assert.equal((await tcp1.request(ROUTES.receiveReward, { type: 9, id: 1 })).code, 0);
+      assert.equal(srv.meta.getOrCreate(login1.userId).dailyInfo.checkInAcitivty, true);
+
+      // 4. Shop buyItem + avatars + ornaments + UI anim
+      const buyResp = await tcp1.request(ROUTES.buyItem, { itemId: 10001, currencyId: 50002, price: 300 });
+      assert.equal(buyResp.code, 0);
+      assert.ok((buyResp.heroSkinInfo as number[]).includes(10001));
+      assert.equal((await tcp1.request(ROUTES.buySysAvatar, { avatarId: 30002 })).code, 0);
+      assert.equal((await tcp1.request(ROUTES.buySysAvatarFrame, { frameId: 40002 })).code, 0);
+      assert.equal((await tcp1.request(ROUTES.equipOrnament, { heroId: 10000, oids: [110201] })).code, 0);
+      assert.equal((await tcp1.request(ROUTES.editUIAnimSetting, { '1': 81001 })).code, 0);
+
+      // 5. Ranking & leaderboard
+      const rankInit = await tcp1.request(ROUTES.initRankingInfo, {});
+      assert.equal(rankInit.code, 0);
+      assert.ok(Array.isArray(rankInit.rankingInfo) && (rankInit.rankingInfo as unknown[]).length === 1);
+      const topResp = await tcp1.request(ROUTES.getTopInfo, { types: [1, 3, 4, 5] });
+      assert.equal(topResp.code, 0);
+      assert.equal((topResp.tops as unknown[]).length, 4);
+
+      // 6. Custom avatar upload & serve
+      const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const upInit = await tcp1.request(ROUTES.uploadCustomAvatar, {});
+      assert.equal(upInit.code, 0);
+      const upRes = await fetch(`${httpBase}/uploadAvatar?userId=${login1.userId}&name=test_av1.png`, {
+        method: 'POST',
+        body: fakePng,
+      });
+      assert.equal(upRes.status, 200);
+      const getAv = await fetch(`${httpBase}/avatars/test_av1.png`);
+      assert.equal(getAv.status, 200);
+      assert.deepEqual(Buffer.from(await getAv.arrayBuffer()), fakePng);
+      const avOk = await tcp1.request(ROUTES.uploadCustomAvatarSuccess, { customAvatarName: 'test_av1.png' });
+      assert.equal(avOk.code, 0);
+      assert.equal((avOk.avatarInfo as { avatar: { type: number } }).avatar.type, 2);
+
+      // 7. Report & gated admin ban
+      assert.equal((await tcp1.request(ROUTES.tipOff, { userId: login2.userId, reason: 'spam' })).code, 0);
+      assert.equal(
+        (await tcp1.request(ROUTES.forbidManageAdd, { userId: login2.userId, action: 'ban' })).code,
+        403,
+      );
+      assert.equal(
+        (
+          await tcp1.request(ROUTES.forbidManageAdd, {
+            adminToken: 'test-secret-token',
+            userId: login2.userId,
+            action: 'ban',
+            reason: 'test',
+          })
+        ).code,
+        0,
+      );
+      const bannedLogin = (await (
+        await fetch(`${httpBase}/login?deviceId=full-p2&accType=1`)
+      ).json()) as { code: number };
+      assert.equal(bannedLogin.code, 403);
+    } finally {
+      tcp1?.close();
       await srv.stop();
     }
   });
