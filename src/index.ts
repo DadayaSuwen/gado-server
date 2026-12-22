@@ -1,6 +1,7 @@
 import { createLogger, loadConfig, type ServerConfig } from './config.js';
 import { GameDatabase } from './db/database.js';
 import { SqliteBattleRecordRepository } from './db/repositories/battleRepo.js';
+import { SqliteChatRepository } from './db/repositories/chatRepo.js';
 import { SqliteFriendRepository } from './db/repositories/friendRepo.js';
 import { SqliteUserRepository } from './db/repositories/userRepo.js';
 import { HttpGateway } from './http/server.js';
@@ -15,6 +16,7 @@ export interface GadoServerInstance {
   users: SqliteUserRepository;
   friends: SqliteFriendRepository;
   battles: SqliteBattleRecordRepository;
+  chats: SqliteChatRepository;
   httpGateway: HttpGateway;
   lobbyServer: LobbyServer;
   kcpServer: KcpBattleServer;
@@ -35,6 +37,7 @@ export async function startServer(overrides: Partial<ServerConfig> = {}): Promis
   const users = new SqliteUserRepository(db.db);
   const friends = new SqliteFriendRepository(db.db);
   const battles = new SqliteBattleRecordRepository(db.db);
+  const chats = new SqliteChatRepository(db.db);
 
   const kcpServer = new KcpBattleServer(
     config,
@@ -63,6 +66,7 @@ export async function startServer(overrides: Partial<ServerConfig> = {}): Promis
     users,
     friends,
     battles,
+    chats,
     rooms: roomManager,
     kcpServer,
   });
@@ -106,6 +110,7 @@ export async function startServer(overrides: Partial<ServerConfig> = {}): Promis
     users,
     friends,
     battles,
+    chats,
     httpGateway,
     lobbyServer,
     kcpServer,

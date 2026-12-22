@@ -35,6 +35,7 @@ export class LobbyServer {
   private readonly sessions = new Map<number, LobbySession>();
   private readonly userSessions = new Map<number, LobbySession>();
   private readonly handlers = new Map<string, RouteHandler>();
+  private closing = false;
 
   constructor(
     private readonly config: ServerConfig,
@@ -68,6 +69,14 @@ export class LobbyServer {
     return true;
   }
 
+  public broadcast(route: string, body: Record<string, unknown>, excludeUserId?: number): void {
+    for (const [uid, session] of this.userSessions.entries()) {
+      if (uid !== excludeUserId) {
+        session.push(route, body);
+      }
+    }
+  }
+
   public get onlineUserCount(): number {
     return this.userSessions.size;
   }
@@ -93,6 +102,7 @@ export class LobbyServer {
   }
 
   public async close(): Promise<void> {
+    this.closing = true;
     for (const session of this.sessions.values()) {
       session.close();
     }
@@ -178,7 +188,9 @@ export class LobbyServer {
       if (session.userId !== null && this.userSessions.get(session.userId)?.id === id) {
         this.userSessions.delete(session.userId);
       }
-      this.onDisconnectCallback?.(session);
+      if (!this.closing) {
+        this.onDisconnectCallback?.(session);
+      }
       this.logger.debug('TCP client disconnected', { sessionId: id, userId: session.userId });
     };
 

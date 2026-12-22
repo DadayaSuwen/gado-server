@@ -155,3 +155,32 @@ export interface BattleRecordRepository {
   listTop(limit?: number): BattleRecord[];
   like(recordId: number): number;
 }
+
+export interface ChatMessageRecord {
+  msgId: number;
+  chId: number;
+  chKey: string;
+  senderId: number;
+  receiverId: number;
+  chatTypeId: number;
+  content: string;
+  params: Array<string | number>;
+  createdAt: number;
+}
+
+export interface AppendChatInput {
+  chId: number;
+  chKey: string;
+  senderId: number;
+  receiverId?: number;
+  chatTypeId?: number;
+  content: string;
+  params?: Array<string | number>;
+}
+
+export interface ChatRepository {
+  append(input: AppendChatInput): ChatMessageRecord;
+  getLatestWorldMsgId(): number;
+  listWorld(limit?: number): ChatMessageRecord[];
+  listFriendChannelsForUser(userId: number, limitPerChannel?: number): ChatMessageRecord[];
+}

@@ -46,11 +46,12 @@ class TestTcpClient {
               cb(msg.body);
             }
           } else if (msg.type === MessageType.PUSH) {
-            this.pushes.push(msg);
             const idx = this.pushWaiters.findIndex((w) => w.route === msg.route);
             if (idx >= 0) {
               const [waiter] = this.pushWaiters.splice(idx, 1);
               waiter.resolve(msg);
+            } else {
+              this.pushes.push(msg);
             }
           }
         }
@@ -457,6 +458,192 @@ describe('End-to-end 2-player online battle flow', () => {
       tcp2?.close();
       await kcp1?.close();
       await kcp2?.close();
+      await srv.stop();
+    }
+  });
+
+  it('supports adventure story progress, world/friend chat, widelyInvite, and full friend invite flow', async () => {
+    const srv = await startServer({
+      publicHost: '127.0.0.1',
+      bindHost: '127.0.0.1',
+      httpPort: 0,
+      tcpPort: 0,
+      kcpPort: 0,
+      dbPath: ':memory:',
+      frameIntervalMs: 30,
+      logLevel: 'error',
+    });
+
+    const httpBase = `http://127.0.0.1:${srv.ports.http}`;
+    let tcp1: TestTcpClient | undefined;
+    let tcp2: TestTcpClient | undefined;
+    let tcp1Reload: TestTcpClient | undefined;
+
+    try {
+      const login1 = (await (await fetch(`${httpBase}/login?deviceId=social-p1&accType=1`)).json()) as {
+        userId: number;
+      };
+      const login2 = (await (await fetch(`${httpBase}/login?deviceId=social-p2&accType=1`)).json()) as {
+        userId: number;
+      };
+
+      tcp1 = await TestTcpClient.connect('127.0.0.1', srv.ports.tcp);
+      tcp2 = await TestTcpClient.connect('127.0.0.1', srv.ports.tcp);
+
+      const entry1 = await tcp1.request(ROUTES.tcpEntry, { userId: login1.userId, deviceId: 'social-p1' });
+      const entry2 = await tcp2.request(ROUTES.tcpEntry, { userId: login2.userId, deviceId: 'social-p2' });
+      assert.equal(entry1.code, 0);
+      assert.equal(entry2.code, 0);
+      assert.ok(Array.isArray(entry1.storyInfo));
+      assert.ok(typeof entry1.friend === 'object' && entry1.friend !== null);
+
+      // 1. Adventure / Story Mode: stageStart -> stageClear -> onStoryInfo -> persists on re-entry
+      const storyPushPromise = tcp1.waitForPush(PUSH_EVENTS.onStoryInfo);
+      const startResp = await tcp1.request(ROUTES.stageStart, { heroId: 10000, stageId: 4001, grade: 2 });
+      assert.equal(startResp.code, 0);
+      const clearResp = await tcp1.request(ROUTES.stageClear, { stageId: 4001, isWin: true });
+      assert.equal(clearResp.code, 0);
+      const storyPush = await storyPushPromise;
+      const pushedStories = storyPush.body.storyInfo as Array<{
+        heroId: number;
+        stageInfo: Array<{ stageId: number; grade: number }>;
+      }>;
+      assert.deepEqual(pushedStories, [{ heroId: 10000, stageInfo: [{ stageId: 4001, grade: 2 }] }]);
+
+      // 2. Lobby World Chat & widelyInvite
+      const worldChat1 = tcp1.waitForPush(PUSH_EVENTS.onChatInfo);
+      const worldChat2 = tcp2.waitForPush(PUSH_EVENTS.onChatInfo);
+      const sendWorldResp = await tcp1.request(ROUTES.sendChatInfo, { chId: 1, content: '大家好！' });
+      assert.equal(sendWorldResp.code, 0);
+      const [wc1, wc2] = await Promise.all([worldChat1, worldChat2]);
+      const wc1Channels = wc1.body.chatInfo as Array<{
+        chId: number;
+        chKey: string;
+        chatArr: Array<{ chat: { chatTypeId: number; params: Array<string | number> } }>;
+      }>;
+      assert.equal(wc1Channels[0].chId, 1);
+      assert.equal(wc1Channels[0].chKey, '1');
+      assert.deepEqual(wc1Channels[0].chatArr[0].chat.params, ['大家好！']);
+      assert.equal(
+        (wc2.body.chatInfo as Array<{ chId: number }>)[0].chId,
+        1,
+      );
+
+      const latestWorld = await tcp2.request(ROUTES.getLatestChatMsgId, { chId: 1 });
+      assert.equal(latestWorld.code, 0);
+      assert.ok(Number(latestWorld.chatMsgId) >= 1);
+
+      const histPushPromise = tcp2.waitForPush(PUSH_EVENTS.onChatInfo);
+      const histResp = await tcp2.request(ROUTES.getChatInfo, { chIds: [1] });
+      assert.equal(histResp.code, 0);
+      const histPush = await histPushPromise;
+      const histChannels = histPush.body.chatInfo as Array<{ chatArr: unknown[] }>;
+      assert.equal(histChannels[0].chatArr.length, 1);
+
+      const createResp = await tcp1.request(ROUTES.createRoom, { battleMode: 1, type: 5 });
+      assert.equal(createResp.code, 0);
+      const roomId = Number(createResp.roomId);
+      await tcp1.waitForPush(PUSH_EVENTS.onEnterRoom);
+
+      const inviteBroadcast1Promise = tcp1.waitForPush(PUSH_EVENTS.onChatInfo);
+      const inviteBroadcastPromise = tcp2.waitForPush(PUSH_EVENTS.onChatInfo);
+      const widelyResp = await tcp1.request(ROUTES.widelyInvite, {});
+      assert.equal(widelyResp.code, 0);
+      const [, inviteBroadcast] = await Promise.all([
+        inviteBroadcast1Promise,
+        inviteBroadcastPromise,
+      ]);
+      const inviteChat = (
+        inviteBroadcast.body.chatInfo as Array<{
+          chatArr: Array<{ chat: { chatTypeId: number; params: Array<string | number> } }>;
+        }>
+      )[0].chatArr[0].chat;
+      assert.equal(inviteChat.chatTypeId, 2);
+      assert.deepEqual(inviteChat.params, [roomId, roomId]);
+
+      // 3. Friend System: apply -> approve -> private chat -> friend fight invite -> reply -> join room
+      const applyPushPromise = tcp2.waitForPush(PUSH_EVENTS.onFriendApply);
+      const applyResp = await tcp1.request(ROUTES.applyForFriend, { userId: login2.userId });
+      assert.equal(applyResp.code, 0);
+      const applyPush = await applyPushPromise;
+      assert.equal(
+        (applyPush.body.applyInfo as Array<{ userId: number }>)[0].userId,
+        login1.userId,
+      );
+
+      const rmApplyPromise = tcp2.waitForPush(PUSH_EVENTS.onRemoveFriendInfo);
+      const addFriend1Promise = tcp1.waitForPush(PUSH_EVENTS.onFriendInfo);
+      const addFriend2Promise = tcp2.waitForPush(PUSH_EVENTS.onFriendInfo);
+      const approveResp = await tcp2.request(ROUTES.approveFriendApplication, {
+        userId: login1.userId,
+        isAccept: true,
+      });
+      assert.equal(approveResp.code, 0);
+      const [rmApply, af1, af2] = await Promise.all([rmApplyPromise, addFriend1Promise, addFriend2Promise]);
+      assert.equal((rmApply.body.applyInfo as Array<{ userId: number }>)[0].userId, login1.userId);
+      assert.equal((af1.body.friendInfo as Array<{ userId: number; offlineTimestamp: number }>)[0].offlineTimestamp, -1);
+      assert.equal((af2.body.friendInfo as Array<{ userId: number }>)[0].userId, login1.userId);
+
+      // Private friend chat (chId: 2)
+      const pm1Promise = tcp1.waitForPush(PUSH_EVENTS.onChatInfo);
+      const pm2Promise = tcp2.waitForPush(PUSH_EVENTS.onChatInfo);
+      const pmResp = await tcp1.request(ROUTES.sendChatInfo, {
+        chId: 2,
+        receiverUid: login2.userId,
+        content: '来一把',
+      });
+      assert.equal(pmResp.code, 0);
+      const [pm1, pm2] = await Promise.all([pm1Promise, pm2Promise]);
+      const expectedKey = `${Math.min(login1.userId, login2.userId)}_${Math.max(login1.userId, login2.userId)}`;
+      assert.equal((pm1.body.chatInfo as Array<{ chKey: string }>)[0].chKey, expectedKey);
+      assert.equal((pm2.body.chatInfo as Array<{ chKey: string }>)[0].chKey, expectedKey);
+
+      // Friend fight invite & accept (replyInvitation has NO roomId, matching client Lua)
+      const invTargetPromise = tcp2.waitForPush(PUSH_EVENTS.onInvitation);
+      const invSenderPromise = tcp1.waitForPush(PUSH_EVENTS.onInvitation);
+      const invResp = await tcp1.request(ROUTES.sendInvitation, { userId: login2.userId });
+      assert.equal(invResp.code, 0);
+      const [invTarget, invSender] = await Promise.all([invTargetPromise, invSenderPromise]);
+      assert.equal(
+        (invTarget.body.senderArr as Array<{ userId: number; roomId: number }>)[0].roomId,
+        roomId,
+      );
+      assert.equal(
+        (invSender.body.receiverArr as Array<{ userId: number }>)[0].userId,
+        login2.userId,
+      );
+
+      const rmInv1Promise = tcp1.waitForPush(PUSH_EVENTS.onRemoveInvitation);
+      const rmInv2Promise = tcp2.waitForPush(PUSH_EVENTS.onRemoveInvitation);
+      const joinPushPromise = tcp2.waitForPush(PUSH_EVENTS.onEnterRoom);
+      const replyResp = await tcp2.request(ROUTES.replyInvitation, {
+        userId: login1.userId,
+        isAccept: true,
+      });
+      assert.equal(replyResp.code, 0);
+      await Promise.all([rmInv1Promise, rmInv2Promise]);
+      const joinPush = await joinPushPromise;
+      assert.equal(joinPush.body.roomId, roomId);
+
+      // Re-enter tcp1 to confirm storyInfo persistence
+      tcp1.close();
+      tcp1 = undefined;
+      tcp1Reload = await TestTcpClient.connect('127.0.0.1', srv.ports.tcp);
+      const reloaded = await tcp1Reload.request(ROUTES.tcpEntry, {
+        userId: login1.userId,
+        deviceId: 'social-p1',
+      });
+      assert.deepEqual(reloaded.storyInfo, [
+        { heroId: 10000, stageInfo: [{ stageId: 4001, grade: 2 }] },
+      ]);
+      assert.equal(
+        ((reloaded.friend as { friendInfo: Array<{ userId: number }> }).friendInfo)[0].userId,
+        login2.userId,
+      );
+    } finally {
+      tcp1?.close();
+      tcp2?.close();
+      tcp1Reload?.close();
       await srv.stop();
     }
   });

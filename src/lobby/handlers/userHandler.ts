@@ -1,7 +1,7 @@
 import type { ServerConfig } from '../../config.js';
 import type { BattleRecordRepository, UserRepository } from '../../db/repositories/types.js';
 import type { KcpBattleServer } from '../../kcp/server.js';
-import { ROUTES } from '../../protocol/routes.js';
+import { PUSH_EVENTS, ROUTES } from '../../protocol/routes.js';
 import type { LobbyServer } from '../session.js';
 import { buildEntryPayload } from './entryHandler.js';
 
@@ -73,7 +73,7 @@ export function registerUserHandlers(
     const changeNameTimes = (current?.changeNameTimes ?? 0) + 1;
     const updated = users.updateProfile(session.userId, { userName, changeNameTimes });
     if (updated) {
-      session.push('onUserInfoUpdate', {
+      session.push(PUSH_EVENTS.onUserInfoUpdate, {
         userInfo: {
           userId: updated.userId,
           userName: updated.userName,

@@ -1,8 +1,15 @@
+import type { ChatRepository, UserRepository } from '../../db/repositories/types.js';
 import { ROUTES } from '../../protocol/routes.js';
 import type { RoomManager } from '../roomManager.js';
 import type { LobbyServer } from '../session.js';
+import { broadcastWorldRoomInvite } from './chatHandler.js';
 
-export function registerMatchHandlers(lobby: LobbyServer, rooms: RoomManager): void {
+export function registerMatchHandlers(
+  lobby: LobbyServer,
+  rooms: RoomManager,
+  users: UserRepository,
+  chats: ChatRepository,
+): void {
   lobby.registerHandler(ROUTES.createRoom, (session, msg) => {
     if (session.userId === null) return { code: 401, errMsg: '未登录' };
     const mode =
@@ -101,7 +108,13 @@ export function registerMatchHandlers(lobby: LobbyServer, rooms: RoomManager): v
     return { code: 0 };
   });
 
-  lobby.registerHandler(ROUTES.widelyInvite, () => ({ code: 0 }));
+  lobby.registerHandler(ROUTES.widelyInvite, (session) => {
+    if (session.userId === null) return { code: 401, errMsg: '未登录' };
+    const room = rooms.getRoomByUser(session.userId);
+    if (!room) return { code: 1, errMsg: '不在房间内' };
+    broadcastWorldRoomInvite(lobby, users, chats, session.userId, room.roomId, room.mode);
+    return { code: 0, roomId: room.roomId };
+  });
   lobby.registerHandler(ROUTES.showNewSeason, () => ({ code: 0, isNewSeason: false }));
   lobby.registerHandler(ROUTES.initRankingInfo, () => ({ code: 0, rankingInfo: [], rankingTopInfo: [] }));
   lobby.registerHandler(ROUTES.getRankingTop, () => ({ code: 0, rankingTopInfo: [] }));

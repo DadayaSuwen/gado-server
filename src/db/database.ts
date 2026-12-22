@@ -118,6 +118,20 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE users ADD COLUMN change_name_times INTEGER NOT NULL DEFAULT 1;
   `,
+  `
+  CREATE TABLE IF NOT EXISTS chat_messages (
+    msg_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ch_id INTEGER NOT NULL,
+    ch_key TEXT NOT NULL,
+    sender_id INTEGER NOT NULL,
+    receiver_id INTEGER NOT NULL DEFAULT 0,
+    chat_type_id INTEGER NOT NULL DEFAULT 1,
+    content TEXT NOT NULL,
+    params_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_chat_ch ON chat_messages(ch_id, ch_key, msg_id);
+  `,
 ];
 
 export class GameDatabase {

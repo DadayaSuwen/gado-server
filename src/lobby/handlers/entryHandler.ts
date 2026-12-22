@@ -1,9 +1,15 @@
 import type { ServerConfig } from '../../config.js';
-import type { UserRecord, UserRepository } from '../../db/repositories/types.js';
+import type { FriendRepository, UserRecord, UserRepository } from '../../db/repositories/types.js';
 import { ROUTES } from '../../protocol/routes.js';
 import type { LobbyServer, LobbySession } from '../session.js';
+import { buildStoryInfoArray } from '../userSummary.js';
+import { buildFriendBundle, notifyFriendsStatusChange, type FriendBundle } from './friendHandler.js';
 
-export function buildEntryPayload(user: UserRecord, config: ServerConfig): Record<string, unknown> {
+export function buildEntryPayload(
+  user: UserRecord,
+  config: ServerConfig,
+  friendPayload?: FriendBundle,
+): Record<string, unknown> {
   const rawGuide = typeof user.guideInfo.raw === 'string' ? user.guideInfo.raw : '-1;1;2;';
   const guideInfo = rawGuide.split(';').includes('-1') ? rawGuide : `-1;${rawGuide}`;
   const remindInfo = typeof user.remindInfo.raw === 'string' ? user.remindInfo.raw : '';
@@ -78,12 +84,21 @@ export function buildEntryPayload(user: UserRecord, config: ServerConfig): Recor
     comboInfo,
     teachInfo,
     storyProgress: user.storyProgress,
+    storyInfo: buildStoryInfoArray(user.storyProgress),
+    friend: friendPayload ?? {
+      friendInfo: [],
+      applyInfo: [],
+      blackListInfo: [],
+      recentChatInfo: [],
+      recentBattleInfo: [],
+    },
   };
 }
 
 export function registerEntryHandlers(
   lobby: LobbyServer,
   users: UserRepository,
+  friends: FriendRepository,
   config: ServerConfig,
 ): void {
   lobby.registerHandler(ROUTES.tcpEntry, (session: LobbySession, msg) => {
@@ -104,6 +119,7 @@ export function registerEntryHandlers(
 
     session.deviceId = deviceId;
     lobby.bindUser(session, user.userId);
+    notifyFriendsStatusChange(lobby, users, friends, user.userId, true);
     if (config.logLevel !== 'error') {
       console.log(
         `${new Date().toISOString()} [INFO][TCP] tcpEntry ${JSON.stringify({
@@ -113,7 +129,7 @@ export function registerEntryHandlers(
         })}`,
       );
     }
-    return buildEntryPayload(user, config);
+    return buildEntryPayload(user, config, buildFriendBundle(user.userId, users, friends, lobby));
   });
 
   lobby.registerHandler(ROUTES.getUserCount, () => ({
