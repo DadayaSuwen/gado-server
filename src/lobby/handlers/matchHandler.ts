@@ -142,61 +142,81 @@ export function registerMatchHandlers(
   lobby.registerHandler(ROUTES.matchAiEnd, (session, msg) => {
     if (session.userId === null) return { code: 401, errMsg: '未登录' };
     const room = rooms.getRoomByUser(session.userId);
+    const roomId = room?.roomId ?? 0;
     const matchType = room?.type ?? 4;
+    const userId = session.userId;
     const grsArr = Array.isArray(msg.body.grsArr) ? msg.body.grsArr : [];
+    // Client GameResultState enum (FightResultManager.WIN_TYPE):
+    // LeftWin = 2 (red/human), RightWin = 3 (blue/AI), Drawgame = 4, Invalid = 5
     let redWins = 0;
     let blueWins = 0;
     for (const r of grsArr) {
       const val = Number(r);
-      if (val === 1) redWins++;
-      else if (val === 2) blueWins++;
+      if (val === 2) redWins++;
+      else if (val === 3) blueWins++;
     }
     const gameResultState =
       msg.body.gameResultState !== undefined
         ? Number(msg.body.gameResultState)
         : redWins > blueWins
-          ? 1
+          ? 2
           : blueWins > redWins
-            ? 2
-            : 1;
-    const redWon = gameResultState === 1;
-    const winnerUserId = redWon ? session.userId : (room?.blue.userId ?? 0);
+            ? 3
+            : 4;
+    const redWon = gameResultState === 2;
+    const winnerUserId = redWon ? userId : gameResultState === 3 ? (room?.blue.userId ?? 0) : 0;
 
     try {
       battles.save({
-        roomId: room?.roomId ?? 0,
+        roomId,
         conv: room?.conv ?? 0,
         matchType,
         scene: room?.scene ?? 'huoyanshan',
-        redUserId: session.userId,
+        redUserId: userId,
         blueUserId: room?.blue.userId ?? 0,
         winnerUserId,
         gameResultState,
         summary: { isAiBattle: true, ...msg.body },
         frames: [],
       });
-      users.recordMatchOutcome(session.userId, room?.red.heroSkinIds ?? [], redWon);
+      users.recordMatchOutcome(userId, room?.red.heroSkinIds ?? [], redWon);
       if (matchType === 6) {
-        rankings.recordMatch(session.userId, redWon);
+        rankings.recordMatch(userId, redWon);
       }
     } catch {
       // avoid blocking client result screen
     }
 
-    const rankingRec = rankings.getOrCreate(session.userId);
+    const redBody = (msg.body.red && typeof msg.body.red === 'object' ? msg.body.red : {}) as Record<string, unknown>;
+    const battleHighlightIds = Array.isArray(redBody.battleHighlightIds) ? redBody.battleHighlightIds : [];
+    const rankingRec = rankings.getOrCreate(userId);
     const endPayload = {
       code: 0,
       gameResultState,
       winnerUserId,
-      red: msg.body.red ?? {},
+      red: redBody,
       blue: msg.body.blue ?? {},
+      battleHighlightIds,
       rankingInfo: [serializeRankingRecord(rankingRec)],
       weeklyInfo: { matchGold: 0 },
     };
     session.push(PUSH_EVENTS.onBattleEnd, endPayload);
 
     if (room) {
-      rooms.leaveRoom(session.userId);
+      rooms.leaveRoom(userId);
+    }
+
+    // Workaround for a client bug in UIQualifyResultView:OnEnable() which unconditionally calls
+    // KcpNetworkManager:send('battleContinue') even for AI ranked matches where kcpNetWork is nil,
+    // leaving NetWaitViewManager's spinner stuck forever. FightMatchManager:onLeaveBattle clears it
+    // without closing UIQualifyResult when UIQualifyResult is open.
+    if (matchType === 6) {
+      const clearTimer = setTimeout(() => {
+        if (!rooms.getRoomByUser(userId)) {
+          lobby.pushToUser(userId, PUSH_EVENTS.onLeaveBattle, { roomId, userId, to: 1 });
+        }
+      }, 600);
+      clearTimer.unref?.();
     }
     return endPayload;
   });

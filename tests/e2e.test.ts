@@ -825,14 +825,37 @@ describe('End-to-end 2-player online battle flow', () => {
       await loadingPromise;
 
       const endPromise = tcp1.waitForPush(PUSH_EVENTS.onBattleEnd);
-      const aiEndResp = await tcp1.request(ROUTES.matchAiEnd, { grsArr: [1], red: {}, blue: {} });
+      const leavePromise = tcp1.waitForPush(PUSH_EVENTS.onLeaveBattle);
+      // GameResultState.LeftWin = 2
+      const aiEndResp = await tcp1.request(ROUTES.matchAiEnd, {
+        grsArr: [2, 2],
+        red: { battleHighlightIds: [1] },
+        blue: {},
+      });
       assert.equal(aiEndResp.code, 0);
       const endMsg = await endPromise;
+      assert.equal(endMsg.body.gameResultState, 2);
       assert.equal(endMsg.body.winnerUserId, login1.userId);
+      assert.deepEqual(endMsg.body.battleHighlightIds, [1]);
       const rankRec = srv.rankings.getOrCreate(login1.userId);
       assert.equal(rankRec.stars, 1);
       assert.equal(rankRec.inningCount, 1);
       assert.equal(rankRec.inningWinCount, 1);
+      const leaveMsg = await leavePromise;
+      assert.equal(leaveMsg.body.to, 1);
+
+      // 1b. Ranked Match loss (GameResultState.RightWin = 3) decrements stars
+      const lossRoomPromise = tcp1.waitForPush(PUSH_EVENTS.onEnterRoom);
+      await tcp1.request(ROUTES.findMatch, { battleType: 6, mode: 1 });
+      await lossRoomPromise;
+      const lossEndPromise = tcp1.waitForPush(PUSH_EVENTS.onBattleEnd);
+      await tcp1.request(ROUTES.matchAiEnd, { grsArr: [3, 3], red: {}, blue: {} });
+      const lossEnd = await lossEndPromise;
+      assert.equal(lossEnd.body.gameResultState, 3);
+      assert.notEqual(lossEnd.body.winnerUserId, login1.userId);
+      assert.equal(srv.rankings.getOrCreate(login1.userId).stars, 0);
+      assert.equal(srv.rankings.getOrCreate(login1.userId).inningCount, 2);
+      assert.equal(srv.rankings.getOrCreate(login1.userId).inningWinCount, 1);
 
       // 2. Fast Match (battleType=4) -> AI_2 backfill
       const fastRoomPromise = tcp1.waitForPush(PUSH_EVENTS.onEnterRoom);
