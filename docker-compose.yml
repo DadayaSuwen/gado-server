@@ -19,7 +19,4 @@ services:
       - "${TCP_PORT:-3010}:3010/tcp"
       - "${KCP_PORT:-3020}:3020/udp"
     volumes:
-      - gado_data:/app/data
-
-volumes:
-  gado_data:
+      - ./data:/app/data

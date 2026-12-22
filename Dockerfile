@@ -1,9 +1,12 @@
+ARG NODE_IMAGE=node:22-alpine
+
 # Stage 1: build TypeScript
-FROM node:22-alpine AS builder
+FROM ${NODE_IMAGE} AS builder
+ARG NPM_REGISTRY=
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi && npm ci
 
 COPY tsconfig.json ./
 COPY src ./src
@@ -11,7 +14,7 @@ COPY tests ./tests
 RUN npm run build
 
 # Stage 2: minimal zero-dependency runtime image
-FROM node:22-alpine AS runtime
+FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production \
