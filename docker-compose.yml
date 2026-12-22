@@ -1,0 +1,25 @@
+services:
+  gado-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gado-server
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-127.0.0.1}
+      HTTP_PORT: ${HTTP_PORT:-8080}
+      TCP_PORT: ${TCP_PORT:-3010}
+      KCP_PORT: ${KCP_PORT:-3020}
+      DB_PATH: /app/data/gado.db
+    ports:
+      - "${HTTP_PORT:-8080}:8080/tcp"
+      - "${TCP_PORT:-3010}:3010/tcp"
+      - "${KCP_PORT:-3020}:3020/udp"
+    volumes:
+      - gado_data:/app/data
+
+volumes:
+  gado_data:

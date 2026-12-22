@@ -1,0 +1,22 @@
+{
+  "name": "gado-server",
+  "version": "0.1.0",
+  "description": "Gado Fight (鬼斗) private server — HTTP Gateway, Pomelo TCP Lobby, and UDP KCP Frame-Sync Battle Server",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "node --watch --experimental-strip-types src/index.ts",
+    "start": "node dist/src/index.js",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "switch": "node tools/switch-server.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "typescript": "^5.7.3"
+  }
+}

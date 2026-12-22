@@ -1,0 +1,19 @@
+services:
+  gado-server:
+    image: ${GHCR_IMAGE:?GHCR_IMAGE is required}
+    container_name: gado-server
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "${HTTP_PORT:-8080}:${HTTP_PORT:-8080}/tcp"
+      - "${TCP_PORT:-3010}:${TCP_PORT:-3010}/tcp"
+      - "${KCP_PORT:-3020}:${KCP_PORT:-3020}/udp"
+    volumes:
+      - ./data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

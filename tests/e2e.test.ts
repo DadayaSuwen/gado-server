@@ -1,0 +1,405 @@
+import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
+import net from 'node:net';
+import { describe, it } from 'node:test';
+import { startServer } from '../src/index.js';
+import { KcpSession } from '../src/protocol/kcp.js';
+import {
+  decodeMessage,
+  encodeDataPackage,
+  encodePackage,
+  MessageType,
+  PackageDecoder,
+  PackageType,
+  type PomeloMessage,
+} from '../src/protocol/pomelo.js';
+import { PUSH_EVENTS, ROUTES } from '../src/protocol/routes.js';
+
+class TestTcpClient {
+  private readonly socket: net.Socket;
+  private readonly decoder = new PackageDecoder();
+  private nextId = 1;
+  private readonly pending = new Map<number, (msg: Record<string, unknown>) => void>();
+  private readonly pushes: PomeloMessage[] = [];
+  private readonly pushWaiters: Array<{
+    route: string;
+    resolve: (msg: PomeloMessage) => void;
+  }> = [];
+
+  private constructor(socket: net.Socket) {
+    this.socket = socket;
+    this.socket.on('data', (chunk) => {
+      for (const pkt of this.decoder.push(chunk)) {
+        if (pkt.type === PackageType.HANDSHAKE) {
+          this.socket.write(encodePackage(PackageType.HANDSHAKE_ACK));
+          const resolveHs = this.pending.get(-1);
+          if (resolveHs) {
+            this.pending.delete(-1);
+            resolveHs(JSON.parse(pkt.body.toString('utf8')) as Record<string, unknown>);
+          }
+        } else if (pkt.type === PackageType.DATA) {
+          const msg = decodeMessage(pkt.body);
+          if (msg.type === MessageType.RESPONSE) {
+            const cb = this.pending.get(msg.id);
+            if (cb) {
+              this.pending.delete(msg.id);
+              cb(msg.body);
+            }
+          } else if (msg.type === MessageType.PUSH) {
+            this.pushes.push(msg);
+            const idx = this.pushWaiters.findIndex((w) => w.route === msg.route);
+            if (idx >= 0) {
+              const [waiter] = this.pushWaiters.splice(idx, 1);
+              waiter.resolve(msg);
+            }
+          }
+        }
+      }
+    });
+  }
+
+  public static async connect(host: string, port: number): Promise<TestTcpClient> {
+    const socket = await new Promise<net.Socket>((resolve, reject) => {
+      const s = net.connect(port, host, () => resolve(s));
+      s.once('error', reject);
+    });
+    const client = new TestTcpClient(socket);
+    const hsResp = await new Promise<Record<string, unknown>>((resolve) => {
+      client.pending.set(-1, resolve);
+      socket.write(
+        encodePackage(
+          PackageType.HANDSHAKE,
+          Buffer.from(JSON.stringify({ sys: { type: 'unity-socket', version: '0.3.0' }, user: {} })),
+        ),
+      );
+    });
+    assert.equal(hsResp.code, 200);
+    return client;
+  }
+
+  public request(route: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`TCP request timeout: ${route}`));
+      }, 3000);
+      this.pending.set(id, (resp) => {
+        clearTimeout(timer);
+        resolve(resp);
+      });
+      this.socket.write(encodeDataPackage(MessageType.REQUEST, route, body, id));
+    });
+  }
+
+  public waitForPush(route: string): Promise<PomeloMessage> {
+    const existingIdx = this.pushes.findIndex((p) => p.route === route);
+    if (existingIdx >= 0) {
+      return Promise.resolve(this.pushes.splice(existingIdx, 1)[0]);
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`TCP push timeout: ${route}`));
+      }, 3000);
+      this.pushWaiters.push({
+        route,
+        resolve: (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        },
+      });
+    });
+  }
+
+  public close(): void {
+    this.socket.destroy();
+  }
+}
+
+class TestKcpClient {
+  private readonly socket: dgram.Socket;
+  private readonly kcp: KcpSession;
+  private readonly decoder = new PackageDecoder();
+  private readonly timer: NodeJS.Timeout;
+  private readonly epoch = Date.now();
+  private nextId = 1;
+  private readonly pending = new Map<number, (msg: Record<string, unknown>) => void>();
+  public readonly pushes: PomeloMessage[] = [];
+  private readonly pushWaiters: Array<{
+    predicate: (msg: PomeloMessage) => boolean;
+    resolve: (msg: PomeloMessage) => void;
+  }> = [];
+
+  private constructor(conv: number, host: string, port: number, socket: dgram.Socket) {
+    this.socket = socket;
+    this.kcp = new KcpSession(conv, (out) => {
+      this.socket.send(out, port, host);
+    });
+    this.kcp.setNodelay(1, 10, 2, 1);
+    this.kcp.setWndSize(64, 64);
+    this.kcp.setMtu(512);
+
+    this.socket.on('message', (msg) => {
+      this.kcp.input(msg);
+      let chunk: Buffer | null;
+      while ((chunk = this.kcp.recv()) !== null) {
+        for (const pkt of this.decoder.push(chunk)) {
+          if (pkt.type === PackageType.HANDSHAKE) {
+            this.sendRaw(encodePackage(PackageType.HANDSHAKE_ACK));
+            const cb = this.pending.get(-1);
+            if (cb) {
+              this.pending.delete(-1);
+              cb(JSON.parse(pkt.body.toString('utf8')) as Record<string, unknown>);
+            }
+          } else if (pkt.type === PackageType.DATA) {
+            const decoded = decodeMessage(pkt.body);
+            if (decoded.type === MessageType.RESPONSE) {
+              const cb = this.pending.get(decoded.id);
+              if (cb) {
+                this.pending.delete(decoded.id);
+                cb(decoded.body);
+              }
+            } else if (decoded.type === MessageType.PUSH) {
+              this.pushes.push(decoded);
+              for (let i = this.pushWaiters.length - 1; i >= 0; i--) {
+                if (this.pushWaiters[i].predicate(decoded)) {
+                  const [w] = this.pushWaiters.splice(i, 1);
+                  w.resolve(decoded);
+                }
+              }
+            }
+          }
+        }
+      }
+    });
+
+    this.timer = setInterval(() => {
+      this.kcp.update((Date.now() - this.epoch) >>> 0);
+    }, 10);
+  }
+
+  private sendRaw(buf: Buffer): void {
+    this.kcp.send(buf);
+    this.kcp.flush((Date.now() - this.epoch) >>> 0);
+  }
+
+  public static async connect(conv: number, host: string, port: number): Promise<TestKcpClient> {
+    const socket = dgram.createSocket('udp4');
+    await new Promise<void>((resolve) => socket.bind(0, '127.0.0.1', () => resolve()));
+    const client = new TestKcpClient(conv, host, port, socket);
+    const hsResp = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('KCP handshake timeout')), 3000);
+      client.pending.set(-1, (body) => {
+        clearTimeout(timer);
+        resolve(body);
+      });
+      client.sendRaw(
+        encodePackage(
+          PackageType.HANDSHAKE,
+          Buffer.from(JSON.stringify({ sys: { type: 'unity-socket', version: '0.3.0' }, user: {} })),
+        ),
+      );
+    });
+    assert.equal(hsResp.code, 200);
+    return client;
+  }
+
+  public request(route: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`KCP request timeout: ${route}`));
+      }, 3000);
+      this.pending.set(id, (resp) => {
+        clearTimeout(timer);
+        resolve(resp);
+      });
+      this.sendRaw(encodeDataPackage(MessageType.REQUEST, route, body, id));
+    });
+  }
+
+  public notify(route: string, body: Record<string, unknown>): void {
+    this.sendRaw(encodeDataPackage(MessageType.NOTIFY, route, body, 0));
+  }
+
+  public waitForPush(predicate: (msg: PomeloMessage) => boolean, label: string): Promise<PomeloMessage> {
+    const hit = this.pushes.find(predicate);
+    if (hit) return Promise.resolve(hit);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`KCP push timeout: ${label}`)), 4000);
+      this.pushWaiters.push({
+        predicate,
+        resolve: (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        },
+      });
+    });
+  }
+
+  public async close(): Promise<void> {
+    clearInterval(this.timer);
+    await new Promise<void>((resolve) => this.socket.close(() => resolve()));
+  }
+}
+
+describe('End-to-end 2-player online battle flow', () => {
+  it('completes HTTP login -> TCP lobby room/ready -> UDP KCP lockstep -> SQLite battle record', async () => {
+    const srv = await startServer({
+      publicHost: '127.0.0.1',
+      bindHost: '127.0.0.1',
+      httpPort: 0,
+      tcpPort: 0,
+      kcpPort: 0,
+      dbPath: ':memory:',
+      frameIntervalMs: 30,
+      logLevel: 'error',
+    });
+
+    const httpBase = `http://127.0.0.1:${srv.ports.http}`;
+    let tcp1: TestTcpClient | undefined;
+    let tcp2: TestTcpClient | undefined;
+    let kcp1: TestKcpClient | undefined;
+    let kcp2: TestKcpClient | undefined;
+
+    try {
+      // 1. HTTP passport / update / health
+      const health = (await (await fetch(`${httpBase}/health`)).json()) as Record<string, unknown>;
+      assert.equal(health.status, 'ok');
+
+      const region = (await (await fetch(`${httpBase}/region`)).json()) as {
+        code: number;
+        platArr: Array<{ host: string }>;
+      };
+      assert.equal(region.code, 0);
+      assert.equal(region.platArr.length, 1);
+
+      const passport = (await (await fetch(`${httpBase}/?plat=16&ver=62&channelId=1`)).json()) as {
+        code: number;
+        authUrl: string;
+      };
+      assert.equal(passport.code, 0);
+      assert.equal(passport.authUrl, httpBase);
+
+      const update = (await (await fetch(`${httpBase}/gameUpdate`)).json()) as {
+        resVersion: string;
+        gameVersion: string;
+      };
+      assert.equal(update.resVersion, '664');
+      assert.equal(update.gameVersion, '62');
+
+      // 2. Two players login & selectServer
+      const login1 = (await (await fetch(`${httpBase}/login?deviceId=dev-p1&accType=1`)).json()) as {
+        code: number;
+        userId: number;
+      };
+      const login2 = (await (await fetch(`${httpBase}/login?deviceId=dev-p2&accType=1`)).json()) as {
+        code: number;
+        userId: number;
+      };
+      assert.equal(login1.code, 0);
+      assert.equal(login2.code, 0);
+      assert.notEqual(login1.userId, login2.userId);
+
+      const sel1 = (await (await fetch(`${httpBase}/selectServer?serverId=1&userId=${login1.userId}`)).json()) as {
+        allow: boolean;
+        connectorIp: string;
+        connectorPort: number;
+      };
+      assert.equal(sel1.allow, true);
+      assert.equal(sel1.connectorPort, srv.ports.tcp);
+
+      // 3. Connect TCP Pomelo lobby and enter
+      tcp1 = await TestTcpClient.connect(sel1.connectorIp, sel1.connectorPort);
+      tcp2 = await TestTcpClient.connect(sel1.connectorIp, sel1.connectorPort);
+
+      const entry1 = await tcp1.request(ROUTES.tcpEntry, { userId: login1.userId, deviceId: 'dev-p1' });
+      const entry2 = await tcp2.request(ROUTES.tcpEntry, { userId: login2.userId, deviceId: 'dev-p2' });
+      assert.equal(entry1.code, 0);
+      assert.equal(entry2.code, 0);
+      assert.ok(Array.isArray(entry1.heroInfo) && entry1.heroInfo.length >= 1);
+
+      // 4. Room creation, join, hero select, ready -> onStartLoading
+      const createResp = await tcp1.request(ROUTES.createRoom, { mode: 1, type: 5 });
+      assert.equal(createResp.code, 0);
+      const roomId = Number(createResp.roomId);
+      const conv = Number(createResp.conv);
+      await tcp1.waitForPush(PUSH_EVENTS.onEnterRoom);
+
+      const joinResp = await tcp2.request(ROUTES.joinRoom, { roomId });
+      assert.equal(joinResp.code, 0);
+      await tcp2.waitForPush(PUSH_EVENTS.onEnterRoom);
+
+      await tcp1.request(ROUTES.chooseHero, { heroSkinIds: [10100, 0, 0] });
+      await tcp2.request(ROUTES.chooseHero, { heroSkinIds: [10200, 0, 0] });
+
+      const loading1 = tcp1.waitForPush(PUSH_EVENTS.onStartLoading);
+      const loading2 = tcp2.waitForPush(PUSH_EVENTS.onStartLoading);
+      await tcp1.request(ROUTES.ready, { isReady: true });
+      await tcp2.request(ROUTES.ready, { isReady: true });
+      await Promise.all([loading1, loading2]);
+
+      await tcp1.request(ROUTES.updateLoadingState, { progress: 100 });
+      await tcp2.request(ROUTES.updateLoadingState, { progress: 100 });
+
+      // 5. Connect UDP KCP Pomelo battle server & lockstep frame sync
+      kcp1 = await TestKcpClient.connect(conv, '127.0.0.1', srv.ports.kcp);
+      kcp2 = await TestKcpClient.connect(conv, '127.0.0.1', srv.ports.kcp);
+
+      const prep1 = kcp1.waitForPush((m) => m.route === PUSH_EVENTS.onBattlePrepare, 'p1 prepare');
+      const prep2 = kcp2.waitForPush((m) => m.route === PUSH_EVENTS.onBattlePrepare, 'p2 prepare');
+
+      const kEntry1 = await kcp1.request(ROUTES.kcpEntry, { userId: login1.userId });
+      const kEntry2 = await kcp2.request(ROUTES.kcpEntry, { userId: login2.userId });
+      assert.equal(kEntry1.code, 0);
+      assert.equal(kEntry2.code, 0);
+      assert.equal(kEntry1.continueWaitSecond, 10);
+
+      await Promise.all([prep1, prep2]);
+
+      const pingResp = await kcp1.request(ROUTES.ping, { ping: 25, netType: 2 });
+      assert.equal(pingResp.code, 0);
+
+      // Submit frame inputs from both players and confirm broadcast
+      kcp1.notify(ROUTES.frameRoleKeyData, { f: [101] });
+      kcp2.notify(ROUTES.frameRoleKeyData, { f: [202] });
+
+      const hasBothInputs = (m: PomeloMessage): boolean => {
+        if (m.route !== PUSH_EVENTS.onFrameRolesKeyData) return false;
+        const k = m.body.k as Array<{ f: number[] }> | undefined;
+        return Boolean(k && k[0]?.f?.includes(101) && k[1]?.f?.includes(202));
+      };
+      const [sync1, sync2] = await Promise.all([
+        kcp1.waitForPush(hasBothInputs, 'p1 frame sync'),
+        kcp2.waitForPush(hasBothInputs, 'p2 frame sync'),
+      ]);
+      assert.equal(sync1.body.i, sync2.body.i);
+
+      // 6. End battle and verify persistence in SQLite
+      const end1 = kcp1.waitForPush((m) => m.route === PUSH_EVENTS.onBattleEnd, 'p1 battle end');
+      const end2 = kcp2.waitForPush((m) => m.route === PUSH_EVENTS.onBattleEnd, 'p2 battle end');
+      await kcp1.request(ROUTES.battleEnd, {
+        gameResultState: 1,
+        red: { hp: 80 },
+        blue: { hp: 0 },
+      });
+      const [endMsg1] = await Promise.all([end1, end2]);
+      assert.equal(endMsg1.body.winnerUserId, login1.userId);
+
+      const records = srv.battles.listByUser(login1.userId);
+      assert.equal(records.length, 1);
+      assert.equal(records[0].winnerUserId, login1.userId);
+      assert.ok(records[0].frames.length >= 1);
+
+      const updatedP1 = srv.users.findById(login1.userId)!;
+      assert.equal(updatedP1.arenaInfo.eloScore, 1020);
+    } finally {
+      tcp1?.close();
+      tcp2?.close();
+      await kcp1?.close();
+      await kcp2?.close();
+      await srv.stop();
+    }
+  });
+});
