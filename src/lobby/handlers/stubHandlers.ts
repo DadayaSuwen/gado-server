@@ -21,11 +21,32 @@ export function registerStubHandlers(
     boughtIds: number[],
     cosmetics: ReturnType<typeof formatOwnedCosmetics>,
   ): void => {
-    if (boughtIds.some((id) => id >= 10000 && id < 20000) || boughtIds.some((id) => id >= 70000 && id < 80000)) {
-      lobby.pushToUser(userId, PUSH_EVENTS.onHeroInfoUpdate, {
-        heroSkinInfo: cosmetics.heroSkinInfo,
-        heroAnimInfo: cosmetics.heroAnimInfo,
-      });
+    const heroBought = boughtIds.filter((id) => id >= 10000 && id < 20000 && id % 100 === 0);
+    const skinBought = boughtIds.some((id) => id >= 10000 && id < 20000 && id % 100 !== 0);
+    const animBought = boughtIds.some((id) => id >= 70000 && id < 80000);
+    if (heroBought.length > 0 || skinBought || animBought) {
+      // Only include the specific sub-fields that actually changed:
+      // HeroSkinManager:OnHeroInfoUpdate checks `~= nil`, so sending `heroAnimInfo: []`
+      // on a skin/hero purchase crashes UIHeroSkinView.lua:114 (nil self.AnimWrap).
+      const payload: Record<string, unknown> = {};
+      if (heroBought.length > 0) {
+        payload.heroInfo = heroBought.map((heroId) => ({
+          heroId,
+          isUnlock: true,
+          isPublish: true,
+          equipedSkin: heroId,
+          equipedAnim: {},
+          inningCount: 0,
+          inningWinCount: 0,
+        }));
+      }
+      if (skinBought) {
+        payload.heroSkinInfo = cosmetics.heroSkinInfo;
+      }
+      if (animBought) {
+        payload.heroAnimInfo = cosmetics.heroAnimInfo;
+      }
+      lobby.pushToUser(userId, PUSH_EVENTS.onHeroInfoUpdate, payload);
     }
     if (boughtIds.some((id) => id >= 60000 && id < 70000)) {
       lobby.pushToUser(userId, PUSH_EVENTS.onEmojiInfo, {

@@ -44,6 +44,20 @@ export function buildEntryPayload(
   const rankingInfo = rankingRec ? [serializeRankingRecord(rankingRec)] : [];
   const announcement = ctx?.announcements ? ctx.announcements.listEnabled() : [];
   const cosmetics = formatOwnedCosmetics(meta);
+  // Merge any purchased base heroes (e.g. 11000, 11100) stored in ownedSkins into heroInfo
+  const heroIdsPresent = new Set(user.heroes.map((h) => h.heroId));
+  const extraHeroes = (meta?.ownedSkins ?? [])
+    .filter((id) => id >= 10000 && id < 20000 && id % 100 === 0 && !heroIdsPresent.has(id))
+    .map((heroId) => ({
+      heroId,
+      isUnlock: true,
+      isPublish: true,
+      equipedSkin: heroId,
+      equipedAnim: {},
+      inningCount: 0,
+      inningWinCount: 0,
+    }));
+  const mergedHeroes = extraHeroes.length > 0 ? [...user.heroes, ...extraHeroes] : user.heroes;
 
   return {
     code: 0,
@@ -87,7 +101,7 @@ export function buildEntryPayload(
     weeklyInfo: { matchGold: 0 },
     dailyInfo: meta?.dailyInfo ?? { checkInAcitivty: false, claimedIds: [] },
     dobi: { todayAdCount: 0, timestamp: Math.floor(Date.now() / 1000) },
-    heroInfo: user.heroes,
+    heroInfo: mergedHeroes,
     heroSkinInfo: cosmetics.heroSkinInfo,
     heroAnimInfo: cosmetics.heroAnimInfo,
     emojiInfo: cosmetics.emojiInfo,

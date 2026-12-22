@@ -725,7 +725,17 @@ describe('End-to-end 2-player online battle flow', () => {
       const buyResp = await tcp1.request(ROUTES.buyItem, { itemId: 10001, currencyId: 50002 });
       assert.equal(buyResp.code, 0);
       assert.ok((buyResp.heroSkinInfo as Array<{ heroSkinId: number }>).some((x) => x.heroSkinId === 10001));
-      await heroPushPromise;
+      const heroPush = await heroPushPromise;
+      // Must NOT include heroAnimInfo when buying a skin (crashes UIHeroSkinView.lua:114 nil AnimWrap)
+      assert.equal(heroPush.body.heroAnimInfo, undefined);
+      assert.ok(Array.isArray(heroPush.body.heroSkinInfo));
+      // Buying a base hero (e.g. 11000) sends heroInfo only (no heroAnimInfo)
+      const baseHeroPushPromise = tcp1.waitForPush(PUSH_EVENTS.onHeroInfoUpdate);
+      const buyHero = await tcp1.request(ROUTES.buyItem, { itemId: 11000, currencyId: 50001 });
+      assert.equal(buyHero.code, 0);
+      const baseHeroPush = await baseHeroPushPromise;
+      assert.equal(baseHeroPush.body.heroAnimInfo, undefined);
+      assert.ok(Array.isArray(baseHeroPush.body.heroInfo));
       const buyEmoji = await tcp1.request(ROUTES.buyItem, { itemId: 61001, currencyId: 50001 });
       assert.equal(buyEmoji.code, 0);
       assert.ok((buyEmoji.emojiInfo as Array<{ emojiId: number }>).some((x) => x.emojiId === 61001));
