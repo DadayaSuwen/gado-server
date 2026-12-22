@@ -84,6 +84,10 @@ node tools/switch-server.mjs restore
 
 > 说明：由于客户端首次实际联机时部分接口回包字段可能需要微调，建议联机调试时给游戏加上 `-logFile gado.log` 参数启动，结合服务端 `LOG_LEVEL=debug` 日志快速对齐字段。
 
+## 游戏预览
+<img width="642" height="392" alt="image" src="https://github.com/user-attachments/assets/9682041a-a2ab-4332-bb8e-9b7a8e7c726d" />
+
+
 ## 目录结构
 
 - `src/protocol/`：Pomelo v0.3.0 编解码、标准 KCP ARQ 协议、全量 80 条路由常量
