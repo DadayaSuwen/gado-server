@@ -2,10 +2,48 @@ import type {
   MailRecord,
   RankingRecord,
   RankingRepository,
+  UserMetaRecord,
   UserMetaRepository,
   UserRepository,
 } from '../db/repositories/types.js';
 import { CURRENT_SEASON_ID } from '../db/repositories/rankingRepo.js';
+
+export function formatOwnedCosmetics(meta?: UserMetaRecord): {
+  heroSkinInfo: Array<{ heroSkinId: number; isUnlock: boolean; isPublish: boolean }>;
+  heroAnimInfo: Array<{ heroAnimId: number }>;
+  emojiInfo: Array<{ emojiId: number }>;
+  ornamentsInfo: Array<{ oid: number; heroId: number }>;
+  uiAnimInfo: number[];
+} {
+  if (!meta) {
+    return {
+      heroSkinInfo: [],
+      heroAnimInfo: [],
+      emojiInfo: [],
+      ornamentsInfo: [],
+      uiAnimInfo: [],
+    };
+  }
+  const equippedByOid = new Map<number, number>();
+  for (const eq of meta.equippedOrnaments) {
+    equippedByOid.set(eq.oid, eq.heroId);
+  }
+  const ornamentIds = new Set<number>([...meta.ownedOrnaments, ...equippedByOid.keys()]);
+  return {
+    heroSkinInfo: meta.ownedSkins.map((heroSkinId) => ({
+      heroSkinId,
+      isUnlock: true,
+      isPublish: true,
+    })),
+    heroAnimInfo: meta.ownedAnims.map((heroAnimId) => ({ heroAnimId })),
+    emojiInfo: meta.ownedEmojis.map((emojiId) => ({ emojiId })),
+    ornamentsInfo: [...ornamentIds].map((oid) => ({
+      oid,
+      heroId: equippedByOid.get(oid) ?? 0,
+    })),
+    uiAnimInfo: meta.ownedUiAnims,
+  };
+}
 
 export function getSeasonWindow(): { seasonId: number; seasonStartTime: number; seasonEndTime: number } {
   const now = Math.floor(Date.now() / 1000);

@@ -10,7 +10,8 @@ import type {
 } from '../../db/repositories/types.js';
 import type { KcpBattleServer } from '../../kcp/server.js';
 import { ROUTES } from '../../protocol/routes.js';
-import { serializeMail, serializeRankingRecord } from '../payloads.js';
+import { formatOwnedCosmetics, serializeMail, serializeRankingRecord } from '../payloads.js';
+import { SHOP_CATALOG } from '../shopCatalog.js';
 import type { RoomManager } from '../roomManager.js';
 import type { LobbyServer, LobbySession } from '../session.js';
 import { buildStoryInfoArray } from '../userSummary.js';
@@ -42,6 +43,7 @@ export function buildEntryPayload(
   const rankingRec = ctx?.rankings?.getOrCreate(user.userId);
   const rankingInfo = rankingRec ? [serializeRankingRecord(rankingRec)] : [];
   const announcement = ctx?.announcements ? ctx.announcements.listEnabled() : [];
+  const cosmetics = formatOwnedCosmetics(meta);
 
   return {
     code: 0,
@@ -86,11 +88,11 @@ export function buildEntryPayload(
     dailyInfo: meta?.dailyInfo ?? { checkInAcitivty: false, claimedIds: [] },
     dobi: { todayAdCount: 0, timestamp: Math.floor(Date.now() / 1000) },
     heroInfo: user.heroes,
-    heroSkinInfo: meta?.ownedSkins ?? [],
-    heroAnimInfo: meta?.ownedAnims ?? [],
-    emojiInfo: meta?.ownedEmojis ?? [],
-    ornamentsInfo: meta?.equippedOrnaments ?? [],
-    uiAnimInfo: meta?.ownedUiAnims ?? [],
+    heroSkinInfo: cosmetics.heroSkinInfo,
+    heroAnimInfo: cosmetics.heroAnimInfo,
+    emojiInfo: cosmetics.emojiInfo,
+    ornamentsInfo: cosmetics.ornamentsInfo,
+    uiAnimInfo: cosmetics.uiAnimInfo,
     uiAnimSettingInfo: meta?.uiAnimSettingInfo ?? {},
     arenaInfo: user.arenaInfo,
     rankingInfo,
@@ -112,13 +114,7 @@ export function buildEntryPayload(
     ],
     announcement,
     mails,
-    shopInfo: {
-      hero: [],
-      heroSkin: [],
-      heroAnim: [],
-      emoji: [],
-      uiAnim: [],
-    },
+    shopInfo: SHOP_CATALOG,
     achievement: meta?.achievement ?? {
       achievePoint: 0,
       maxShowSlot: 3,

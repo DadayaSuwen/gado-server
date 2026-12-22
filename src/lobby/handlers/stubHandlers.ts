@@ -5,6 +5,8 @@ import type {
   UserRepository,
 } from '../../db/repositories/types.js';
 import { PUSH_EVENTS, ROUTES } from '../../protocol/routes.js';
+import { formatOwnedCosmetics } from '../payloads.js';
+import { findItemPrice } from '../shopCatalog.js';
 import type { LobbyServer } from '../session.js';
 
 export function registerStubHandlers(
@@ -14,12 +16,38 @@ export function registerStubHandlers(
   reports: ReportRepository,
   config: ServerConfig,
 ): void {
-  // Shop: persist owned items and deduct currency
+  const pushCosmeticUpdates = (
+    userId: number,
+    boughtIds: number[],
+    cosmetics: ReturnType<typeof formatOwnedCosmetics>,
+  ): void => {
+    if (boughtIds.some((id) => id >= 10000 && id < 20000) || boughtIds.some((id) => id >= 70000 && id < 80000)) {
+      lobby.pushToUser(userId, PUSH_EVENTS.onHeroInfoUpdate, {
+        heroSkinInfo: cosmetics.heroSkinInfo,
+        heroAnimInfo: cosmetics.heroAnimInfo,
+      });
+    }
+    if (boughtIds.some((id) => id >= 60000 && id < 70000)) {
+      lobby.pushToUser(userId, PUSH_EVENTS.onEmojiInfo, {
+        emojiInfo: cosmetics.emojiInfo,
+      });
+    }
+    if (boughtIds.some((id) => id >= 100000)) {
+      lobby.pushToUser(userId, PUSH_EVENTS.onOrnamentsInfoUpdate, {
+        ornamentsInfo: cosmetics.ornamentsInfo,
+      });
+    }
+  };
+
+  // Shop: persist owned items and deduct currency using server catalog price when omitted by client
   lobby.registerHandler(ROUTES.buyItem, (session, msg) => {
     if (session.userId === null) return { code: 401, errMsg: '未登录' };
     const itemId = Number(msg.body.itemId) || 0;
     const currencyId = Number(msg.body.currencyId) || 50002;
-    const price = Math.max(0, Number(msg.body.price ?? msg.body.count) || 0);
+    const clientPrice = msg.body.price ?? msg.body.count;
+    const rawPrice =
+      clientPrice !== undefined ? Number(clientPrice) : (findItemPrice(itemId, currencyId) ?? 0);
+    const price = Math.max(0, Number.isFinite(rawPrice) ? rawPrice : 0);
     if (itemId <= 0) return { code: 1, errMsg: '无效商品' };
     if (price > 0) {
       const currency = users.spendCurrency(session.userId, currencyId, price);
@@ -27,24 +55,27 @@ export function registerStubHandlers(
       session.push(PUSH_EVENTS.onCurrencyUpdate, { currency, isShow: true });
     }
     const updated = meta.addOwnedItem(session.userId, itemId);
+    const cosmetics = formatOwnedCosmetics(updated);
+    pushCosmeticUpdates(session.userId, [itemId], cosmetics);
     return {
       code: 0,
       itemId,
-      heroSkinInfo: updated.ownedSkins,
-      heroAnimInfo: updated.ownedAnims,
-      emojiInfo: updated.ownedEmojis,
-      uiAnimInfo: updated.ownedUiAnims,
+      ...cosmetics,
     };
   });
 
   lobby.registerHandler(ROUTES.buyItems, (session, msg) => {
     if (session.userId === null) return { code: 401, errMsg: '未登录' };
     const items = Array.isArray(msg.body.items) ? msg.body.items : [];
+    const boughtIds: number[] = [];
     for (const raw of items) {
       const obj = raw as Record<string, unknown>;
       const itemId = Number(obj.itemId ?? obj.id) || 0;
       const currencyId = Number(obj.currencyId) || 50002;
-      const price = Math.max(0, Number(obj.price ?? obj.currencyCount) || 0);
+      const clientPrice = obj.price ?? obj.currencyCount;
+      const rawPrice =
+        clientPrice !== undefined ? Number(clientPrice) : (findItemPrice(itemId, currencyId) ?? 0);
+      const price = Math.max(0, Number.isFinite(rawPrice) ? rawPrice : 0);
       if (itemId <= 0) continue;
       if (price > 0) {
         const currency = users.spendCurrency(session.userId, currencyId, price);
@@ -52,14 +83,14 @@ export function registerStubHandlers(
         session.push(PUSH_EVENTS.onCurrencyUpdate, { currency, isShow: true });
       }
       meta.addOwnedItem(session.userId, itemId);
+      boughtIds.push(itemId);
     }
     const updated = meta.getOrCreate(session.userId);
+    const cosmetics = formatOwnedCosmetics(updated);
+    pushCosmeticUpdates(session.userId, boughtIds, cosmetics);
     return {
       code: 0,
-      heroSkinInfo: updated.ownedSkins,
-      heroAnimInfo: updated.ownedAnims,
-      emojiInfo: updated.ownedEmojis,
-      uiAnimInfo: updated.ownedUiAnims,
+      ...cosmetics,
     };
   });
 

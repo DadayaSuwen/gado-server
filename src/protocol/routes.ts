@@ -145,4 +145,7 @@ export const PUSH_EVENTS = {
   onAchievementUpdate: 'onAchievementUpdate',
   onCurrencyUpdate: 'onCurrencyUpdate',
   onGiftPackageInfoUpdate: 'onGiftPackageInfoUpdate',
+  onHeroInfoUpdate: 'onHeroInfoUpdate',
+  onEmojiInfo: 'onEmojiInfo',
+  onOrnamentsInfoUpdate: 'onOrnamentsInfoUpdate',
 } as const;

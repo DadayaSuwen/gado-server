@@ -709,10 +709,29 @@ describe('End-to-end 2-player online battle flow', () => {
       assert.equal((await tcp1.request(ROUTES.receiveReward, { type: 9, id: 1 })).code, 0);
       assert.equal(srv.meta.getOrCreate(login1.userId).dailyInfo.checkInAcitivty, true);
 
-      // 4. Shop buyItem + avatars + ornaments + UI anim
-      const buyResp = await tcp1.request(ROUTES.buyItem, { itemId: 10001, currencyId: 50002, price: 300 });
+      // 4. Shop catalog + buyItem (client omits price) + buyItems + avatars + ornaments + UI anim
+      const shopInfo = entry.shopInfo as {
+        hero: unknown[];
+        heroSkin: unknown[];
+        heroAnim: unknown[];
+        emoji: unknown[];
+        ornaments: unknown[];
+      };
+      assert.ok(shopInfo.hero.length >= 10);
+      assert.ok(shopInfo.heroSkin.length >= 30);
+      assert.ok(shopInfo.emoji.length >= 40);
+      assert.ok(shopInfo.ornaments.length >= 15);
+      const heroPushPromise = tcp1.waitForPush(PUSH_EVENTS.onHeroInfoUpdate);
+      const buyResp = await tcp1.request(ROUTES.buyItem, { itemId: 10001, currencyId: 50002 });
       assert.equal(buyResp.code, 0);
-      assert.ok((buyResp.heroSkinInfo as number[]).includes(10001));
+      assert.ok((buyResp.heroSkinInfo as Array<{ heroSkinId: number }>).some((x) => x.heroSkinId === 10001));
+      await heroPushPromise;
+      const buyEmoji = await tcp1.request(ROUTES.buyItem, { itemId: 61001, currencyId: 50001 });
+      assert.equal(buyEmoji.code, 0);
+      assert.ok((buyEmoji.emojiInfo as Array<{ emojiId: number }>).some((x) => x.emojiId === 61001));
+      const buyOrn = await tcp1.request(ROUTES.buyItems, { items: [{ itemId: 110201, currencyId: 50002 }] });
+      assert.equal(buyOrn.code, 0);
+      assert.ok((buyOrn.ornamentsInfo as Array<{ oid: number }>).some((x) => x.oid === 110201));
       assert.equal((await tcp1.request(ROUTES.buySysAvatar, { avatarId: 30002 })).code, 0);
       assert.equal((await tcp1.request(ROUTES.buySysAvatarFrame, { frameId: 40002 })).code, 0);
       assert.equal((await tcp1.request(ROUTES.equipOrnament, { heroId: 10000, oids: [110201] })).code, 0);
