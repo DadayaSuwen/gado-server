@@ -5,12 +5,14 @@
  * Usage:
  *   node tools/switch-server.mjs status [--game-dir "D:/Steam/steamapps/common/鬼斗"]
  *   node tools/switch-server.mjs restore [--game-dir "..."]
- *   node tools/switch-server.mjs server --url http://127.0.0.1:8080/ [--game-dir "..."]
+ *   node tools/switch-server.mjs server --url http://127.0.0.1:8080/ [--empty-ticket] [--game-dir "..."]
  *   node tools/switch-server.mjs single [--game-dir "..."]
  *
  * Notes:
  * - Always reads from Assembly-CSharp.dll.bak so switching is idempotent and reversible.
- * - Never touches SteamManager or steam_api64.dll.
+ * - Never touches steam_api64.dll or SteamAPI.Init() / RestartAppIfNecessary().
+ * - With --empty-ticket, patches SteamManager.Login() in-place to emit an empty ticket
+ *   for private servers when Steam is in Offline Mode.
  * - For URLs longer than 28 chars, prints Windows hosts instructions instead of modifying #US heap.
  */
 
@@ -20,19 +22,78 @@ import path from 'node:path';
 const DEFAULT_GAME_DIR = 'D:/Steam/steamapps/common/鬼斗';
 const ORIG_PASSPORT_URL = 'http://passport.imxiyou.com/'; // 28 ASCII chars
 
+// Exact original IL body of SteamManager::Login() (RVA 0x28160, hdrSize 12, codeSize 120)
+const STEAM_LOGIN_ORIG_IL = Buffer.from(
+  '28a10700062c2d0220000400008d3a0200017d2c05000402027b2c0500042000040000027c2d050004288c05000a' +
+    '7d2e0500042a285a00000a7b800500042c23285a00000a7b8205000428c003000a725346007072c22100706ff706' +
+    '00066fa2470006288d05000a726b460070729d4600706f8e05000a2a',
+  'hex',
+);
+// Reuses OnGetAuthSessionTicketResponse()'s LocalVarSig ([0] string, [1] LitJson.JsonData)
+const STEAM_LOGIN_LOCAL_SIG_TOK = Buffer.from('13010011', 'hex'); // 0x11000113 LE
+// Emits {"ticket":"","accType":10,"userName": Initialized ? GetPersonaName() : ""} directly
+const STEAM_LOGIN_EMPTY_TICKET_IL = Buffer.concat([
+  Buffer.from(
+    '739005000a' + // newobj LitJson.JsonData::.ctor()
+      '0b' + // stloc.1
+      '07' + // ldloc.1
+      '72cb460070' + // ldstr "ticket"
+      '72160c0070' + // ldstr ""
+      '289105000a' + // call JsonData::op_Implicit(string)
+      '6f9205000a' + // callvirt JsonData::set_Item(string, JsonData)
+      '07' + // ldloc.1
+      '72d9460070' + // ldstr "accType"
+      '1f0a' + // ldc.i4.s 10
+      '289305000a' + // call JsonData::op_Implicit(int32)
+      '6f9205000a' + // callvirt JsonData::set_Item(string, JsonData)
+      '07' + // ldloc.1
+      '72e9460070' + // ldstr "userName"
+      '28a1070006' + // call SteamManager::get_Initialized()
+      '2c07' + // brfalse.s +7 (to ldstr "")
+      '289405000a' + // call SteamFriends::GetPersonaName()
+      '2b05' + // br.s +5 (to op_Implicit)
+      '72160c0070' + // ldstr ""
+      '289105000a' + // call JsonData::op_Implicit(string)
+      '6f9205000a' + // callvirt JsonData::set_Item(string, JsonData)
+      '288d05000a' + // call MonoSingleton<UnityMessagesUtils>::get_Instance()
+      '72fb460070' + // ldstr "OnPlatformLoginCbk"
+      '07' + // ldloc.1
+      '6fee03000a' + // callvirt JsonData::ToJson()
+      '6f8e05000a' + // callvirt Component::SendMessage(string, object)
+      '2a', // ret
+    'hex',
+  ),
+  Buffer.alloc(18, 0x00), // nop padding to keep exact 120-byte method body
+]);
+
 function parseArgs(argv) {
   const mode = argv[2] ?? 'status';
   let gameDir = DEFAULT_GAME_DIR;
   let serverUrl = '';
+  let emptyTicket = false;
 
   for (let i = 3; i < argv.length; i++) {
     if (argv[i] === '--game-dir' && argv[i + 1]) {
       gameDir = argv[++i];
     } else if (argv[i] === '--url' && argv[i + 1]) {
       serverUrl = argv[++i];
+    } else if (argv[i] === '--empty-ticket') {
+      emptyTicket = true;
     }
   }
-  return { mode, gameDir, serverUrl };
+  return { mode, gameDir, serverUrl, emptyTicket };
+}
+
+function patchEmptyTicket(sourceBuf) {
+  const idx = sourceBuf.indexOf(STEAM_LOGIN_ORIG_IL);
+  const second = idx >= 0 ? sourceBuf.indexOf(STEAM_LOGIN_ORIG_IL, idx + 1) : -1;
+  if (idx === -1 || second !== -1 || idx < 12) {
+    throw new Error(`无法唯一定位原版 SteamManager.Login() IL (idx=${idx}, second=${second})`);
+  }
+  const out = Buffer.from(sourceBuf);
+  STEAM_LOGIN_LOCAL_SIG_TOK.copy(out, idx - 4); // fat header LocalVarSigTok offset
+  STEAM_LOGIN_EMPTY_TICKET_IL.copy(out, idx);
+  return { out, offset: idx };
 }
 
 function getPaths(gameDir) {
@@ -92,7 +153,7 @@ function patchPassportUrl(sourceBuf, newUrl) {
 }
 
 function main() {
-  const { mode, gameDir, serverUrl } = parseArgs(process.argv);
+  const { mode, gameDir, serverUrl, emptyTicket } = parseArgs(process.argv);
   const { dll, bak } = getPaths(gameDir);
 
   switch (mode) {
@@ -103,7 +164,9 @@ function main() {
       if (fs.existsSync(dll)) {
         const cur = fs.readFileSync(dll);
         const hasOrigUrl = cur.indexOf(encodeUsEntry(ORIG_PASSPORT_URL)) !== -1;
+        const hasEmptyTicket = cur.indexOf(STEAM_LOGIN_EMPTY_TICKET_IL) !== -1;
         console.log(`包含原版 PASSPORT_URL: ${hasOrigUrl}`);
+        console.log(`已启用离线空票据补丁: ${hasEmptyTicket}`);
       }
       return;
     }
@@ -125,8 +188,15 @@ function main() {
       const source = fs.readFileSync(bak);
       const patched = patchPassportUrl(source, serverUrl);
       if (patched) {
-        fs.writeFileSync(dll, patched.out);
-        console.log(`已将客户端 PASSPORT_URL 指向: ${patched.normalized} (offset=0x${patched.offset.toString(16)})`);
+        let finalBuf = patched.out;
+        let ticketMsg = '';
+        if (emptyTicket) {
+          const tp = patchEmptyTicket(finalBuf);
+          finalBuf = tp.out;
+          ticketMsg = `，已启用空票据登录补丁 (offset=0x${tp.offset.toString(16)})`;
+        }
+        fs.writeFileSync(dll, finalBuf);
+        console.log(`已将客户端 PASSPORT_URL 指向: ${patched.normalized} (offset=0x${patched.offset.toString(16)})${ticketMsg}`);
         console.log('注意: 请确保目标服务器 HTTP/TCP/KCP 端口已放行。');
       }
       return;
