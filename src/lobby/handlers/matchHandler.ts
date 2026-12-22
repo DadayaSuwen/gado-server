@@ -1,4 +1,5 @@
 import type {
+  BattleRecordRepository,
   ChatRepository,
   RankingRepository,
   UserMetaRepository,
@@ -17,6 +18,7 @@ export function registerMatchHandlers(
   chats: ChatRepository,
   rankings: RankingRepository,
   meta: UserMetaRepository,
+  battles: BattleRecordRepository,
 ): void {
   lobby.registerHandler(ROUTES.createRoom, (session, msg) => {
     if (session.userId === null) return { code: 401, errMsg: '未登录' };
@@ -137,5 +139,65 @@ export function registerMatchHandlers(
     const tops = buildRankingTops([1, 2, 3, 4, 5], users, rankings, meta, session.userId);
     return { code: 0, rankingTopInfo: tops, tops };
   });
-  lobby.registerHandler(ROUTES.matchAiEnd, () => ({ code: 0 }));
+  lobby.registerHandler(ROUTES.matchAiEnd, (session, msg) => {
+    if (session.userId === null) return { code: 401, errMsg: '未登录' };
+    const room = rooms.getRoomByUser(session.userId);
+    const matchType = room?.type ?? 4;
+    const grsArr = Array.isArray(msg.body.grsArr) ? msg.body.grsArr : [];
+    let redWins = 0;
+    let blueWins = 0;
+    for (const r of grsArr) {
+      const val = Number(r);
+      if (val === 1) redWins++;
+      else if (val === 2) blueWins++;
+    }
+    const gameResultState =
+      msg.body.gameResultState !== undefined
+        ? Number(msg.body.gameResultState)
+        : redWins > blueWins
+          ? 1
+          : blueWins > redWins
+            ? 2
+            : 1;
+    const redWon = gameResultState === 1;
+    const winnerUserId = redWon ? session.userId : (room?.blue.userId ?? 0);
+
+    try {
+      battles.save({
+        roomId: room?.roomId ?? 0,
+        conv: room?.conv ?? 0,
+        matchType,
+        scene: room?.scene ?? 'huoyanshan',
+        redUserId: session.userId,
+        blueUserId: room?.blue.userId ?? 0,
+        winnerUserId,
+        gameResultState,
+        summary: { isAiBattle: true, ...msg.body },
+        frames: [],
+      });
+      users.recordMatchOutcome(session.userId, room?.red.heroSkinIds ?? [], redWon);
+      if (matchType === 6) {
+        rankings.recordMatch(session.userId, redWon);
+      }
+    } catch {
+      // avoid blocking client result screen
+    }
+
+    const rankingRec = rankings.getOrCreate(session.userId);
+    const endPayload = {
+      code: 0,
+      gameResultState,
+      winnerUserId,
+      red: msg.body.red ?? {},
+      blue: msg.body.blue ?? {},
+      rankingInfo: [serializeRankingRecord(rankingRec)],
+      weeklyInfo: { matchGold: 0 },
+    };
+    session.push(PUSH_EVENTS.onBattleEnd, endPayload);
+
+    if (room) {
+      rooms.leaveRoom(session.userId);
+    }
+    return endPayload;
+  });
 }

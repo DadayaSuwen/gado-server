@@ -45,7 +45,15 @@ export function registerAllLobbyHandlers(deps: RouterDeps): void {
     announcements: deps.announcements,
   };
   registerEntryHandlers(deps.lobby, deps.users, deps.friends, deps.rooms, deps.kcpServer, deps.config, entryCtx);
-  registerMatchHandlers(deps.lobby, deps.rooms, deps.users, deps.chats, deps.rankings, deps.meta);
+  registerMatchHandlers(
+    deps.lobby,
+    deps.rooms,
+    deps.users,
+    deps.chats,
+    deps.rankings,
+    deps.meta,
+    deps.battles,
+  );
   registerUserHandlers(deps.lobby, deps.users, deps.battles, deps.kcpServer, deps.config, {
     meta: deps.meta,
     mails: deps.mails,

@@ -760,4 +760,64 @@ describe('End-to-end 2-player online battle flow', () => {
       await srv.stop();
     }
   });
+
+  it('backfills AI bots for fast match and ranked match when no human opponent joins', async () => {
+    const srv = await startServer({
+      publicHost: '127.0.0.1',
+      bindHost: '127.0.0.1',
+      httpPort: 0,
+      tcpPort: 0,
+      kcpPort: 0,
+      dbPath: ':memory:',
+      matchAiTimeoutMs: 80,
+      logLevel: 'error',
+    });
+
+    const httpBase = `http://127.0.0.1:${srv.ports.http}`;
+    let tcp1: TestTcpClient | undefined;
+    try {
+      const login1 = (await (await fetch(`${httpBase}/login?deviceId=ai-p1&accType=1`)).json()) as {
+        userId: number;
+      };
+      tcp1 = await TestTcpClient.connect('127.0.0.1', srv.ports.tcp);
+      await tcp1.request(ROUTES.tcpEntry, { userId: login1.userId, deviceId: 'ai-p1' });
+
+      // 1. Ranked Match (battleType=6) -> AI_4 backfill -> ready -> startLoading -> matchAiEnd updates stars
+      const rankedRoomPromise = tcp1.waitForPush(PUSH_EVENTS.onEnterRoom);
+      const findRanked = await tcp1.request(ROUTES.findMatch, { battleType: 6, mode: 1 });
+      assert.equal(findRanked.code, 0);
+      assert.equal(findRanked.matched, false);
+
+      const rankedRoom = await rankedRoomPromise;
+      const rankedBlue = rankedRoom.body.blue as { aiLevel: string; isReady: boolean; userId: number };
+      assert.equal(rankedBlue.aiLevel, 'AI_4');
+      assert.equal(rankedBlue.isReady, true);
+      assert.ok(rankedBlue.userId >= 900001);
+
+      await tcp1.request(ROUTES.chooseHero, { heroSkinIds: [10000, 0, 0] });
+      const loadingPromise = tcp1.waitForPush(PUSH_EVENTS.onStartLoading);
+      await tcp1.request(ROUTES.ready, { isReady: true });
+      await loadingPromise;
+
+      const endPromise = tcp1.waitForPush(PUSH_EVENTS.onBattleEnd);
+      const aiEndResp = await tcp1.request(ROUTES.matchAiEnd, { grsArr: [1], red: {}, blue: {} });
+      assert.equal(aiEndResp.code, 0);
+      const endMsg = await endPromise;
+      assert.equal(endMsg.body.winnerUserId, login1.userId);
+      const rankRec = srv.rankings.getOrCreate(login1.userId);
+      assert.equal(rankRec.stars, 1);
+      assert.equal(rankRec.inningCount, 1);
+      assert.equal(rankRec.inningWinCount, 1);
+
+      // 2. Fast Match (battleType=4) -> AI_2 backfill
+      const fastRoomPromise = tcp1.waitForPush(PUSH_EVENTS.onEnterRoom);
+      await tcp1.request(ROUTES.findMatch, { battleType: 4, mode: 1 });
+      const fastRoom = await fastRoomPromise;
+      assert.equal((fastRoom.body.blue as { aiLevel: string }).aiLevel, 'AI_2');
+      await tcp1.request(ROUTES.leaveRoom, {});
+    } finally {
+      tcp1?.close();
+      await srv.stop();
+    }
+  });
 });

@@ -1,8 +1,20 @@
 import type { Logger, ServerConfig } from '../config.js';
 import type { UserRecord, UserRepository } from '../db/repositories/types.js';
+import { DEFAULT_HERO_IDS } from '../db/repositories/userRepo.js';
 import type { KcpBattleServer } from '../kcp/server.js';
 import { PUSH_EVENTS } from '../protocol/routes.js';
 import type { LobbyServer } from './session.js';
+
+const BOT_PROFILES = [
+  { name: '隔壁的少年要逆天', head: 30001, headbox: 40001 },
+  { name: '有为青年本少爷', head: 30003, headbox: 40001 },
+  { name: '锡纸上燃烧青春', head: 30004, headbox: 40001 },
+  { name: '嗯哼少年', head: 30005, headbox: 40001 },
+  { name: '奇奇怪怪', head: 30006, headbox: 40001 },
+  { name: '人亡深海', head: 30007, headbox: 40001 },
+  { name: '素手布衣', head: 30002, headbox: 40001 },
+  { name: '梦魇如花', head: 30004, headbox: 40001 },
+];
 
 export interface RoomSlot {
   userId?: number;
@@ -15,10 +27,12 @@ export interface RoomSlot {
     changeNameTimes?: number;
   };
   avatarInfo?: UserRecord['avatarInfo'];
+  arenaInfo?: UserRecord['arenaInfo'];
   heroSkinIds: number[];
   heroSkinColors: number[];
   isReady: boolean;
   loadingProgress: number;
+  aiLevel?: string;
 }
 
 export interface RoomState {
@@ -32,6 +46,7 @@ export interface RoomState {
   kcpPort: number;
   conv: number;
   loadingStarted: boolean;
+  isAiRoom?: boolean;
   createdAt: number;
 }
 
@@ -66,9 +81,11 @@ function userToSlot(user: UserRecord): RoomSlot {
 export class RoomManager {
   private nextRoomId = 1001;
   private nextConv = 100001;
+  private nextBotId = 900001;
   private readonly rooms = new Map<number, RoomState>();
   private readonly userRoom = new Map<number, number>();
   private readonly matchQueues = new Map<string, number[]>();
+  private readonly aiTimers = new Map<number, NodeJS.Timeout>();
 
   constructor(
     private readonly config: ServerConfig,
@@ -199,6 +216,7 @@ export class RoomManager {
 
     if (valid.length > 0) {
       const opponentId = valid.shift()!;
+      this.clearAiTimer(opponentId);
       this.matchQueues.set(key, valid);
       const room = this.createRoom(opponentId, mode, battleType);
       if (room) {
@@ -210,10 +228,114 @@ export class RoomManager {
     valid.push(userId);
     this.matchQueues.set(key, valid);
     this.logger.debug('User queued for match', { userId, key, queueLen: valid.length });
+
+    // Schedule AI bot backfill for Fast Match (4) and Ranked Match (6) when no human opponent joins
+    if ((battleType === 4 || battleType === 6) && this.config.matchAiTimeoutMs >= 0) {
+      const timer = setTimeout(() => {
+        this.aiTimers.delete(userId);
+        this.matchWithAi(userId, battleType, mode);
+      }, this.config.matchAiTimeoutMs);
+      timer.unref?.();
+      this.aiTimers.set(userId, timer);
+    }
     return null;
   }
 
+  public matchWithAi(userId: number, battleType = 4, mode = 1): RoomState | null {
+    if (!this.lobby.getSessionByUserId(userId) || this.userRoom.has(userId)) {
+      return null;
+    }
+    const user = this.users.findById(userId);
+    if (!user) return null;
+
+    const key = `${battleType}:${mode}`;
+    const queue = this.matchQueues.get(key) ?? [];
+    if (!queue.includes(userId)) {
+      return null;
+    }
+    this.cancelMatch(userId);
+
+    const botProfile = BOT_PROFILES[Math.floor(Math.random() * BOT_PROFILES.length)];
+    const botId = this.nextBotId++;
+    const shuffledHeroes = [...DEFAULT_HERO_IDS].sort(() => Math.random() - 0.5);
+    const botHeroes = [
+      shuffledHeroes[0],
+      mode === 3 ? shuffledHeroes[1] : 0,
+      mode === 3 ? shuffledHeroes[2] : 0,
+    ];
+    const aiLevel = battleType === 6 ? 'AI_4' : 'AI_2';
+
+    const roomId = this.nextRoomId++;
+    const conv = this.nextConv++;
+    const room: RoomState = {
+      roomId,
+      type: battleType,
+      mode,
+      scene: 'huoyanshan',
+      red: {
+        ...userToSlot(user),
+        arenaInfo: user.arenaInfo,
+      },
+      blue: {
+        userId: botId,
+        userInfo: {
+          userId: botId,
+          userName: botProfile.name,
+          level: Math.max(1, user.level),
+          exp: 0,
+          vipGrade: 0,
+          changeNameTimes: 1,
+        },
+        avatarInfo: {
+          avatar: {
+            type: 1,
+            avatarId: botProfile.head,
+            frameId: botProfile.headbox,
+            customAvatar: '',
+          },
+        },
+        arenaInfo: {
+          eloScore: user.arenaInfo.eloScore,
+          operateScore: user.arenaInfo.operateScore,
+        },
+        heroSkinIds: botHeroes,
+        heroSkinColors: [1, 1, 1],
+        isReady: true,
+        loadingProgress: 100,
+        aiLevel,
+      },
+      kcpIp: this.config.publicHost,
+      kcpPort: this.config.kcpPort,
+      conv,
+      loadingStarted: false,
+      isAiRoom: true,
+      createdAt: Date.now(),
+    };
+
+    this.rooms.set(roomId, room);
+    this.userRoom.set(userId, roomId);
+    this.lobby.pushToUser(userId, PUSH_EVENTS.onEnterRoom, this.serializeRoom(room));
+    this.logger.info('AI match room created', {
+      roomId,
+      userId,
+      botName: botProfile.name,
+      battleType,
+      mode,
+      aiLevel,
+    });
+    return room;
+  }
+
+  private clearAiTimer(userId: number): void {
+    const t = this.aiTimers.get(userId);
+    if (t) {
+      clearTimeout(t);
+      this.aiTimers.delete(userId);
+    }
+  }
+
   public cancelMatch(userId: number): void {
+    this.clearAiTimer(userId);
     for (const [key, queue] of this.matchQueues.entries()) {
       const filtered = queue.filter((id) => id !== userId);
       if (filtered.length !== queue.length) {
@@ -253,18 +375,24 @@ export class RoomManager {
       room.blue.isReady
     ) {
       room.loadingStarted = true;
-      this.kcpServer.registerBattleRoom({
+      if (!room.isAiRoom) {
+        this.kcpServer.registerBattleRoom({
+          roomId: room.roomId,
+          conv: room.conv,
+          matchType: room.type,
+          scene: room.scene,
+          redUserId: room.red.userId,
+          blueUserId: room.blue.userId,
+          redHeroIds: room.red.heroSkinIds,
+          blueHeroIds: room.blue.heroSkinIds,
+        });
+      }
+      this.broadcastRoom(room, PUSH_EVENTS.onStartLoading, this.serializeRoom(room));
+      this.logger.info('Room battle loading started', {
         roomId: room.roomId,
         conv: room.conv,
-        matchType: room.type,
-        scene: room.scene,
-        redUserId: room.red.userId,
-        blueUserId: room.blue.userId,
-        redHeroIds: room.red.heroSkinIds,
-        blueHeroIds: room.blue.heroSkinIds,
+        isAiRoom: Boolean(room.isAiRoom),
       });
-      this.broadcastRoom(room, PUSH_EVENTS.onStartLoading, this.serializeRoom(room));
-      this.logger.info('Room battle loading started', { roomId: room.roomId, conv: room.conv });
     }
     return room;
   }
@@ -296,9 +424,9 @@ export class RoomManager {
 
     const hasRed = room.red.userId !== undefined;
     const hasBlue = room.blue.userId !== undefined;
-    if (!hasRed && !hasBlue) {
+    if ((!hasRed && !hasBlue) || room.isAiRoom) {
       this.rooms.delete(roomId);
-      this.logger.info('Room removed (empty)', { roomId });
+      this.logger.info('Room removed (empty or AI finished)', { roomId });
       return;
     }
 
