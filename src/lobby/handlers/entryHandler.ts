@@ -4,7 +4,8 @@ import { ROUTES } from '../../protocol/routes.js';
 import type { LobbyServer, LobbySession } from '../session.js';
 
 export function buildEntryPayload(user: UserRecord, config: ServerConfig): Record<string, unknown> {
-  const guideInfo = typeof user.guideInfo.raw === 'string' ? user.guideInfo.raw : '1;2;';
+  const rawGuide = typeof user.guideInfo.raw === 'string' ? user.guideInfo.raw : '-1;1;2;';
+  const guideInfo = rawGuide.split(';').includes('-1') ? rawGuide : `-1;${rawGuide}`;
   const remindInfo = typeof user.remindInfo.raw === 'string' ? user.remindInfo.raw : '';
 
   return {

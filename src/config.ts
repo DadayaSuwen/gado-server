@@ -43,7 +43,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     serverId: overrides.serverId ?? parseIntEnv(env.SERVER_ID, 1),
     serverName: overrides.serverName ?? env.SERVER_NAME ?? '鬼斗自建服 1区',
     regionName: overrides.regionName ?? env.REGION_NAME ?? '自建服',
-    resVersion: overrides.resVersion ?? env.RES_VERSION ?? '664',
+    resVersion: overrides.resVersion ?? env.RES_VERSION ?? '0',
     gameVersion: overrides.gameVersion ?? env.GAME_VERSION ?? '62',
     frameIntervalMs: overrides.frameIntervalMs ?? parseIntEnv(env.FRAME_INTERVAL_MS, 50),
     heartbeatIntervalSec: overrides.heartbeatIntervalSec ?? parseIntEnv(env.HEARTBEAT_INTERVAL_SEC, 30),

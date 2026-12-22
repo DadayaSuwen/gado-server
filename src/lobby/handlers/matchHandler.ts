@@ -5,7 +5,12 @@ import type { LobbyServer } from '../session.js';
 export function registerMatchHandlers(lobby: LobbyServer, rooms: RoomManager): void {
   lobby.registerHandler(ROUTES.createRoom, (session, msg) => {
     if (session.userId === null) return { code: 401, errMsg: '未登录' };
-    const mode = typeof msg.body.mode === 'number' ? msg.body.mode : 1;
+    const mode =
+      typeof msg.body.battleMode === 'number'
+        ? msg.body.battleMode
+        : typeof msg.body.mode === 'number'
+          ? msg.body.mode
+          : 1;
     const type = typeof msg.body.type === 'number' ? msg.body.type : 5; // Friend_Match
     const scene = typeof msg.body.scene === 'string' ? msg.body.scene : 'huoyanshan';
     const room = rooms.createRoom(session.userId, mode, type, scene);

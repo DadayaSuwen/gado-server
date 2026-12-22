@@ -103,6 +103,23 @@ export class RoomManager {
     };
   }
 
+  /**
+   * Serializes room updates WITHOUT `mode` to work around a typo in Gado Fight's
+   * FightMatchManager:onRoomInfoUpdate (reads `tabJson.mode` instead of `tableJson.mode`).
+   */
+  public serializeRoomUpdate(room: RoomState): Record<string, unknown> {
+    return {
+      roomId: room.roomId,
+      type: room.type,
+      scene: room.scene,
+      red: room.red,
+      blue: room.blue,
+      kcpIp: room.kcpIp,
+      kcpPort: room.kcpPort,
+      conv: room.conv,
+    };
+  }
+
   public createRoom(hostUserId: number, mode = 1, type = 5, scene = 'huoyanshan'): RoomState | null {
     const user = this.users.findById(hostUserId);
     if (!user) return null;
@@ -155,7 +172,7 @@ export class RoomManager {
 
     const payload = this.serializeRoom(room);
     this.lobby.pushToUser(userId, PUSH_EVENTS.onEnterRoom, payload);
-    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, payload, userId);
+    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, this.serializeRoomUpdate(room), userId);
     this.logger.info('User joined room', { roomId, userId });
     return { room };
   }
@@ -205,7 +222,7 @@ export class RoomManager {
     if (heroSkinColors && heroSkinColors.length > 0) {
       slot.heroSkinColors = heroSkinColors.slice(0, 3);
     }
-    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, this.serializeRoom(room));
+    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, this.serializeRoomUpdate(room));
     return room;
   }
 
@@ -216,7 +233,7 @@ export class RoomManager {
     if (!slot) return null;
 
     slot.isReady = ready;
-    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, this.serializeRoom(room));
+    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, this.serializeRoomUpdate(room));
 
     if (
       !room.loadingStarted &&
@@ -249,7 +266,7 @@ export class RoomManager {
     if (!slot) return null;
 
     slot.loadingProgress = Math.max(0, Math.min(100, progress));
-    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, this.serializeRoom(room));
+    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, this.serializeRoomUpdate(room));
     return room;
   }
 
@@ -279,7 +296,7 @@ export class RoomManager {
       room.loadingStarted = false;
       this.broadcastRoom(room, PUSH_EVENTS.onLeaveBattle, { roomId, userId });
     }
-    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, this.serializeRoom(room));
+    this.broadcastRoom(room, PUSH_EVENTS.onRoomInfoUpdate, this.serializeRoomUpdate(room));
   }
 
   public handleDisconnect(userId: number): void {

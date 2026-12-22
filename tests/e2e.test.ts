@@ -286,8 +286,12 @@ describe('End-to-end 2-player online battle flow', () => {
         resVersion: string;
         gameVersion: string;
       };
-      assert.equal(update.resVersion, '664');
+      assert.equal(update.resVersion, '0');
       assert.equal(update.gameVersion, '62');
+
+      const md5Res = await fetch(`${httpBase}/res/Steam/664/ABMD5FileName.bytes`);
+      assert.equal(md5Res.status, 200);
+      assert.deepEqual(await md5Res.json(), {});
 
       // 2. Two players login & selectServer
       const login1 = (await (await fetch(`${httpBase}/login?deviceId=dev-p1&accType=1`)).json()) as {
@@ -320,6 +324,8 @@ describe('End-to-end 2-player online battle flow', () => {
       assert.equal(entry2.code, 0);
       assert.ok(Array.isArray(entry1.heroInfo) && entry1.heroInfo.length === 10);
       assert.equal(typeof entry1.guideInfo, 'string');
+      assert.ok((entry1.guideInfo as string).includes('-1'));
+      assert.ok((entry1.guideInfo as string).includes('1'));
       assert.equal(typeof entry1.remindInfo, 'string');
       assert.ok(Array.isArray(entry1.battleServers) && entry1.battleServers.length === 1);
       assert.equal(
@@ -330,15 +336,18 @@ describe('End-to-end 2-player online battle flow', () => {
       assert.equal((entry1.currency as Record<string, number>)['50004'], 99);
 
       // 4. Room creation, join, hero select, ready -> onStartLoading
-      const createResp = await tcp1.request(ROUTES.createRoom, { mode: 1, type: 5 });
+      const createResp = await tcp1.request(ROUTES.createRoom, { battleMode: 1, type: 5 });
       assert.equal(createResp.code, 0);
       const roomId = Number(createResp.roomId);
       const conv = Number(createResp.conv);
       await tcp1.waitForPush(PUSH_EVENTS.onEnterRoom);
 
+      const roomUpdatePromise = tcp1.waitForPush(PUSH_EVENTS.onRoomInfoUpdate);
       const joinResp = await tcp2.request(ROUTES.joinRoom, { roomId });
       assert.equal(joinResp.code, 0);
       await tcp2.waitForPush(PUSH_EVENTS.onEnterRoom);
+      const roomUpdateMsg = await roomUpdatePromise;
+      assert.equal(roomUpdateMsg.body.mode, undefined);
 
       await tcp1.request(ROUTES.chooseHero, { heroSkinIds: [10100, 0, 0] });
       await tcp2.request(ROUTES.chooseHero, { heroSkinIds: [10200, 0, 0] });

@@ -243,6 +243,10 @@ export class HttpGateway {
       }
 
       default: {
+        if (pathname.endsWith('/ABMD5FileName.bytes')) {
+          sendJson(res, 200, {});
+          return;
+        }
         sendJson(res, 404, { code: 404, errMsg: `Unknown endpoint: ${pathname}` });
       }
     }

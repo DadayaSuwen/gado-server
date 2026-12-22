@@ -234,6 +234,12 @@ export class KcpBattleServer {
         client.room = room;
 
         const side: 'red' | 'blue' = userId === room.meta.redUserId ? 'red' : 'blue';
+        this.logger.info('KCP kcpEntry', {
+          conv: client.conv,
+          userId,
+          side,
+          remote: `${client.rinfo.address}:${client.rinfo.port}`,
+        });
         if (msg.type === MessageType.REQUEST) {
           client.respond(msg.id, {
             code: 0,
@@ -265,6 +271,11 @@ export class KcpBattleServer {
       }
 
       case ROUTES.pingEntry: {
+        this.logger.info('KCP pingEntry', {
+          conv: client.conv,
+          userId: msg.body.userId ?? 0,
+          remote: `${client.rinfo.address}:${client.rinfo.port}`,
+        });
         if (msg.type === MessageType.REQUEST) {
           client.respond(msg.id, { code: 0 });
         }
