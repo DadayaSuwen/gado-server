@@ -519,26 +519,29 @@ describe('End-to-end 2-player online battle flow', () => {
       const wc1Channels = wc1.body.chatInfo as Array<{
         chId: number;
         chKey: string;
-        chatArr: Array<{ chat: { chatTypeId: number; params: Array<string | number> } }>;
+        chatArr: Array<{ chat: { chatTypeId: number; params: Array<string | number>; timestamp: number } }>;
       }>;
       assert.equal(wc1Channels[0].chId, 1);
       assert.equal(wc1Channels[0].chKey, '1');
       assert.deepEqual(wc1Channels[0].chatArr[0].chat.params, ['大家好！']);
+      assert.ok(wc1Channels[0].chatArr[0].chat.timestamp < 1e11);
+      assert.ok(entry1.userStatInfo !== undefined);
       assert.equal(
         (wc2.body.chatInfo as Array<{ chId: number }>)[0].chId,
         1,
       );
 
+      const userCountResp = await tcp1.request(ROUTES.getUserCount, {});
+      assert.equal(userCountResp.code, 0);
+      assert.equal((userCountResp.userCount as { totalUserCount: number }).totalUserCount, 2);
+
       const latestWorld = await tcp2.request(ROUTES.getLatestChatMsgId, { chId: 1 });
       assert.equal(latestWorld.code, 0);
       assert.ok(Number(latestWorld.chatMsgId) >= 1);
 
-      const histPushPromise = tcp2.waitForPush(PUSH_EVENTS.onChatInfo);
+      // Re-fetching with no new messages should NOT push duplicate onChatInfo
       const histResp = await tcp2.request(ROUTES.getChatInfo, { chIds: [1] });
       assert.equal(histResp.code, 0);
-      const histPush = await histPushPromise;
-      const histChannels = histPush.body.chatInfo as Array<{ chatArr: unknown[] }>;
-      assert.equal(histChannels[0].chatArr.length, 1);
 
       const createResp = await tcp1.request(ROUTES.createRoom, { battleMode: 1, type: 5 });
       assert.equal(createResp.code, 0);

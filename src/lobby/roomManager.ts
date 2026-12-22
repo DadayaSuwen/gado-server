@@ -82,6 +82,14 @@ export class RoomManager {
     return this.rooms.size;
   }
 
+  public get matchingUserCount(): number {
+    let count = 0;
+    for (const q of this.matchQueues.values()) {
+      count += q.length;
+    }
+    return count;
+  }
+
   public getRoom(roomId: number): RoomState | undefined {
     return this.rooms.get(roomId);
   }

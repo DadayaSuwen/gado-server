@@ -58,10 +58,14 @@ function buildChannelPayload(
         chatTypeId: m.chatTypeId,
         content: m.content,
         params: m.params,
-        timestamp: m.createdAt,
+        timestamp: Math.floor(m.createdAt / 1000),
       },
     })),
   };
+}
+
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
 }
 
 export function broadcastWorldRoomInvite(
@@ -83,9 +87,15 @@ export function broadcastWorldRoomInvite(
     params: [roomId, roomId],
   });
   const channel = buildChannelPayload(1, '1', [msg], users, lobby, [hostUserId]);
-  lobby.broadcast(PUSH_EVENTS.onChatInfo, {
-    timestamp: Date.now(),
+  const payload = {
+    timestamp: nowSeconds(),
     chatInfo: [channel],
+  };
+  lobby.forEachOnlineSession((s) => {
+    if (msg.msgId > s.lastWorldChatMsgId) {
+      s.lastWorldChatMsgId = msg.msgId;
+    }
+    s.push(PUSH_EVENTS.onChatInfo, payload);
   });
 }
 
@@ -121,25 +131,37 @@ export function registerChatHandlers(
 
     const channels: ChatChannelPayload[] = [];
     if (requested.has(1)) {
-      const worldMsgs = chats.listWorld(50);
-      channels.push(buildChannelPayload(1, '1', worldMsgs, users, lobby));
+      const worldMsgs = chats
+        .listWorld(50)
+        .filter((m) => m.msgId > session.lastWorldChatMsgId);
+      if (worldMsgs.length > 0) {
+        const maxId = worldMsgs[worldMsgs.length - 1].msgId;
+        session.lastWorldChatMsgId = Math.max(session.lastWorldChatMsgId, maxId);
+        channels.push(buildChannelPayload(1, '1', worldMsgs, users, lobby));
+      }
     }
     if (requested.has(2)) {
-      const friendMsgs = chats.listFriendChannelsForUser(session.userId, 30);
-      const grouped = new Map<string, ChatMessageRecord[]>();
-      for (const m of friendMsgs) {
-        const list = grouped.get(m.chKey) ?? [];
-        list.push(m);
-        grouped.set(m.chKey, list);
-      }
-      for (const [chKey, msgs] of grouped.entries()) {
-        channels.push(buildChannelPayload(2, chKey, msgs, users, lobby));
+      const friendMsgs = chats
+        .listFriendChannelsForUser(session.userId, 30)
+        .filter((m) => m.msgId > session.lastFriendChatMsgId);
+      if (friendMsgs.length > 0) {
+        const maxId = friendMsgs.reduce((max, m) => Math.max(max, m.msgId), session.lastFriendChatMsgId);
+        session.lastFriendChatMsgId = maxId;
+        const grouped = new Map<string, ChatMessageRecord[]>();
+        for (const m of friendMsgs) {
+          const list = grouped.get(m.chKey) ?? [];
+          list.push(m);
+          grouped.set(m.chKey, list);
+        }
+        for (const [chKey, msgs] of grouped.entries()) {
+          channels.push(buildChannelPayload(2, chKey, msgs, users, lobby));
+        }
       }
     }
 
     if (channels.length > 0) {
       session.push(PUSH_EVENTS.onChatInfo, {
-        timestamp: Date.now(),
+        timestamp: nowSeconds(),
         chatInfo: channels,
       });
     }
@@ -169,12 +191,17 @@ export function registerChatHandlers(
         params: [content],
       });
       const payload = {
-        timestamp: Date.now(),
+        timestamp: nowSeconds(),
         chatInfo: [buildChannelPayload(2, chKey, [saved], users, lobby, [session.userId, receiverUid])],
       };
+      session.lastFriendChatMsgId = Math.max(session.lastFriendChatMsgId, saved.msgId);
       session.push(PUSH_EVENTS.onChatInfo, payload);
       if (receiverUid !== session.userId) {
-        lobby.pushToUser(receiverUid, PUSH_EVENTS.onChatInfo, payload);
+        const peer = lobby.getSessionByUserId(receiverUid);
+        if (peer) {
+          peer.lastFriendChatMsgId = Math.max(peer.lastFriendChatMsgId, saved.msgId);
+          peer.push(PUSH_EVENTS.onChatInfo, payload);
+        }
       }
       return { code: 0, chatMsgId: saved.msgId };
     }
@@ -189,10 +216,15 @@ export function registerChatHandlers(
       params: [content],
     });
     const payload = {
-      timestamp: Date.now(),
+      timestamp: nowSeconds(),
       chatInfo: [buildChannelPayload(1, '1', [saved], users, lobby, [session.userId])],
     };
-    lobby.broadcast(PUSH_EVENTS.onChatInfo, payload);
+    lobby.forEachOnlineSession((s) => {
+      if (saved.msgId > s.lastWorldChatMsgId) {
+        s.lastWorldChatMsgId = saved.msgId;
+      }
+      s.push(PUSH_EVENTS.onChatInfo, payload);
+    });
     return { code: 0, chatMsgId: saved.msgId };
   });
 

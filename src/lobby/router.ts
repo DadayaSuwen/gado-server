@@ -28,7 +28,7 @@ export interface RouterDeps {
 }
 
 export function registerAllLobbyHandlers(deps: RouterDeps): void {
-  registerEntryHandlers(deps.lobby, deps.users, deps.friends, deps.config);
+  registerEntryHandlers(deps.lobby, deps.users, deps.friends, deps.rooms, deps.kcpServer, deps.config);
   registerMatchHandlers(deps.lobby, deps.rooms, deps.users, deps.chats);
   registerUserHandlers(deps.lobby, deps.users, deps.battles, deps.kcpServer, deps.config);
   registerStoryHandlers(deps.lobby, deps.users);

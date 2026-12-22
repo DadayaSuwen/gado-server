@@ -19,6 +19,8 @@ export interface LobbySession {
   roomId: number | null;
   handshakeDone: boolean;
   lastActiveAt: number;
+  lastWorldChatMsgId: number;
+  lastFriendChatMsgId: number;
   push(route: string, body: Record<string, unknown>): void;
   respond(msgId: number, body: Record<string, unknown>): void;
   close(): void;
@@ -77,6 +79,12 @@ export class LobbyServer {
     }
   }
 
+  public forEachOnlineSession(cb: (session: LobbySession) => void): void {
+    for (const session of this.userSessions.values()) {
+      cb(session);
+    }
+  }
+
   public get onlineUserCount(): number {
     return this.userSessions.size;
   }
@@ -126,6 +134,8 @@ export class LobbyServer {
       roomId: null,
       handshakeDone: false,
       lastActiveAt: Date.now(),
+      lastWorldChatMsgId: 0,
+      lastFriendChatMsgId: 0,
       push: (route, body) => {
         if (!socket.destroyed) {
           socket.write(encodeDataPackage(MessageType.PUSH, route, body, 0));

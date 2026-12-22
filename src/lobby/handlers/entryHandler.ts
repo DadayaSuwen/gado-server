@@ -1,6 +1,8 @@
 import type { ServerConfig } from '../../config.js';
 import type { FriendRepository, UserRecord, UserRepository } from '../../db/repositories/types.js';
+import type { KcpBattleServer } from '../../kcp/server.js';
 import { ROUTES } from '../../protocol/routes.js';
+import type { RoomManager } from '../roomManager.js';
 import type { LobbyServer, LobbySession } from '../session.js';
 import { buildStoryInfoArray } from '../userSummary.js';
 import { buildFriendBundle, notifyFriendsStatusChange, type FriendBundle } from './friendHandler.js';
@@ -15,10 +17,12 @@ export function buildEntryPayload(
   const remindInfo = typeof user.remindInfo.raw === 'string' ? user.remindInfo.raw : '';
   const comboInfo = typeof user.comboInfo.raw === 'string' ? user.comboInfo.raw : '';
   const teachInfo = typeof user.teachInfo.raw === 'string' ? user.teachInfo.raw : '';
+  const totalInnings = user.heroes.reduce((sum, h) => sum + h.inningCount, 0);
+  const totalWins = user.heroes.reduce((sum, h) => sum + h.inningWinCount, 0);
 
   return {
     code: 0,
-    timestamp: Date.now(),
+    timestamp: Math.floor(Date.now() / 1000),
     userInfo: {
       userId: user.userId,
       userName: user.userName,
@@ -27,6 +31,19 @@ export function buildEntryPayload(
       exp: user.exp,
       vipGrade: user.vipGrade,
       changeNameTimes: user.changeNameTimes,
+    },
+    userStatInfo: {
+      battle: {
+        allMatch: {
+          inningCount: totalInnings,
+          inningWinCount: totalWins,
+          perfectRoundWinCount: 0,
+          highestInningWinStreak: 0,
+        },
+      },
+      time: {
+        onlineTime: 0,
+      },
     },
     avatarInfo: user.avatarInfo,
     videoSettings: user.videoSettings,
@@ -99,6 +116,8 @@ export function registerEntryHandlers(
   lobby: LobbyServer,
   users: UserRepository,
   friends: FriendRepository,
+  rooms: RoomManager,
+  kcpServer: KcpBattleServer,
   config: ServerConfig,
 ): void {
   lobby.registerHandler(ROUTES.tcpEntry, (session: LobbySession, msg) => {
@@ -132,10 +151,18 @@ export function registerEntryHandlers(
     return buildEntryPayload(user, config, buildFriendBundle(user.userId, users, friends, lobby));
   });
 
-  lobby.registerHandler(ROUTES.getUserCount, () => ({
-    code: 0,
-    count: lobby.onlineUserCount,
-  }));
+  lobby.registerHandler(ROUTES.getUserCount, () => {
+    const total = lobby.onlineUserCount;
+    return {
+      code: 0,
+      count: total,
+      userCount: {
+        totalUserCount: total,
+        matchingUserCount: rooms.matchingUserCount,
+        battleUserCount: kcpServer.activeBattleCount * 2,
+      },
+    };
+  });
 
   lobby.registerHandler(ROUTES.getIdleUserCount, () => ({
     code: 0,
