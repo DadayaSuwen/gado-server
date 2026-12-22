@@ -33,8 +33,18 @@ export function registerUserHandlers(
   lobby.registerHandler(ROUTES.alterGeneralSettings, jsonSettingHandler('generalSettings'));
   lobby.registerHandler(ROUTES.alterMatchSettings, jsonSettingHandler('matchSettings'));
   lobby.registerHandler(ROUTES.editEmojiSetting, jsonSettingHandler('emojiSettingInfo'));
-  lobby.registerHandler(ROUTES.saveGuideInfo, jsonSettingHandler('guideInfo'));
-  lobby.registerHandler(ROUTES.saveRemindInfo, jsonSettingHandler('remindInfo'));
+  lobby.registerHandler(ROUTES.saveGuideInfo, (session, msg) => {
+    if (session.userId !== null) {
+      users.updateJsonField(session.userId, 'guideInfo', { raw: String(msg.body.guideInfo ?? '') });
+    }
+    return { code: 0 };
+  });
+  lobby.registerHandler(ROUTES.saveRemindInfo, (session, msg) => {
+    if (session.userId !== null) {
+      users.updateJsonField(session.userId, 'remindInfo', { raw: String(msg.body.remindInfo ?? '') });
+    }
+    return { code: 0 };
+  });
   lobby.registerHandler(ROUTES.saveComboInfo, jsonSettingHandler('comboInfo'));
   lobby.registerHandler(ROUTES.saveTeachInfo, jsonSettingHandler('teachInfo'));
 
@@ -95,7 +105,8 @@ export function registerUserHandlers(
     if (session.userId === null) return { code: 401, errMsg: '未登录' };
     const heroId = Number(msg.body.heroId) || 0;
     const animId = Number(msg.body.animId) || 0;
-    if (heroId > 0) users.equipHeroAnim(session.userId, heroId, animId);
+    const subtype = Number(msg.body.subtype ?? msg.body.animType) || 1;
+    if (heroId > 0) users.equipHeroAnim(session.userId, heroId, animId, subtype);
     return { code: 0 };
   });
 

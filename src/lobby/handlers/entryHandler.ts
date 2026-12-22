@@ -4,6 +4,9 @@ import { ROUTES } from '../../protocol/routes.js';
 import type { LobbyServer, LobbySession } from '../session.js';
 
 export function buildEntryPayload(user: UserRecord, config: ServerConfig): Record<string, unknown> {
+  const guideInfo = typeof user.guideInfo.raw === 'string' ? user.guideInfo.raw : '1;2;';
+  const remindInfo = typeof user.remindInfo.raw === 'string' ? user.remindInfo.raw : '';
+
   return {
     code: 0,
     timestamp: Date.now(),
@@ -22,9 +25,25 @@ export function buildEntryPayload(user: UserRecord, config: ServerConfig): Recor
     matchSettings: user.matchSettings,
     emojiSettingInfo: user.emojiSettingInfo,
     currency: user.currency,
+    weeklyInfo: { matchGold: 0 },
+    dobi: { todayAdCount: 0, timestamp: Math.floor(Date.now() / 1000) },
     heroInfo: user.heroes,
+    heroSkinInfo: [],
+    heroAnimInfo: [],
+    emojiInfo: [],
+    ornamentsInfo: [],
+    uiAnimInfo: [],
+    uiAnimSettingInfo: {},
     arenaInfo: user.arenaInfo,
     rankingInfo: [],
+    battleServers: [
+      {
+        name: 'cn-1',
+        friendlyName: '自建战斗服',
+        ip: config.publicHost,
+        port: config.kcpPort,
+      },
+    ],
     battleServerList: [
       {
         id: 1,
@@ -35,11 +54,23 @@ export function buildEntryPayload(user: UserRecord, config: ServerConfig): Recor
     ],
     announcement: [],
     mails: [],
-    shopInfo: {},
+    shopInfo: {
+      hero: [],
+      heroSkin: [],
+      heroAnim: [],
+      emoji: [],
+      uiAnim: [],
+    },
+    achievement: {
+      achievePoint: 0,
+      maxShowSlot: 3,
+      showSlot: [],
+      list: [],
+    },
     achievementInfo: [],
     dobiInfo: {},
-    guideInfo: user.guideInfo,
-    remindInfo: user.remindInfo,
+    guideInfo,
+    remindInfo,
     comboInfo: user.comboInfo,
     teachInfo: user.teachInfo,
     storyProgress: user.storyProgress,
@@ -61,17 +92,23 @@ export function registerEntryHandlers(
           ? Number.parseInt(rawUserId, 10)
           : 0;
 
-    let user = parsedId > 0 ? users.findById(parsedId) : null;
-    if (!user) {
-      user = users.loginOrCreate({
-        deviceId,
-        userId: parsedId > 0 ? parsedId : undefined,
-        channelId: typeof msg.body.channelId === 'number' ? msg.body.channelId : 1,
-      }).user;
-    }
+    const user = users.loginOrCreate({
+      deviceId,
+      userId: parsedId > 0 ? parsedId : undefined,
+      channelId: typeof msg.body.channelId === 'number' ? msg.body.channelId : 1,
+    }).user;
 
     session.deviceId = deviceId;
     lobby.bindUser(session, user.userId);
+    if (config.logLevel !== 'error') {
+      console.log(
+        `${new Date().toISOString()} [INFO][TCP] tcpEntry ${JSON.stringify({
+          userId: user.userId,
+          deviceId,
+          heroes: user.heroes.length,
+        })}`,
+      );
+    }
     return buildEntryPayload(user, config);
   });
 

@@ -157,6 +157,7 @@ export class HttpGateway {
           return;
         }
         this.lastLoginUser.set(String(user.userId), true);
+        logger.info('HTTP /register', { userId: user.userId, deviceId, accType });
         sendJson(res, 200, {
           code: 0,
           userId: user.userId,
@@ -184,6 +185,7 @@ export class HttpGateway {
           channelId,
         });
         this.lastLoginUser.set(String(user.userId), isCreate);
+        logger.info('HTTP /login', { userId: user.userId, deviceId, accType, isCreate });
         sendJson(res, 200, {
           code: 0,
           userId: user.userId,
@@ -228,6 +230,7 @@ export class HttpGateway {
         const userId = params.get('userId') ?? '';
         const isCreate = this.lastLoginUser.get(userId) ?? false;
         this.lastLoginUser.delete(userId);
+        logger.info('HTTP /selectServer', { userId, isCreate, connectorIp: config.publicHost, connectorPort: config.tcpPort });
         sendJson(res, 200, {
           code: 0,
           allow: true,

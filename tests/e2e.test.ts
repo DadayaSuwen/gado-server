@@ -318,7 +318,16 @@ describe('End-to-end 2-player online battle flow', () => {
       const entry2 = await tcp2.request(ROUTES.tcpEntry, { userId: login2.userId, deviceId: 'dev-p2' });
       assert.equal(entry1.code, 0);
       assert.equal(entry2.code, 0);
-      assert.ok(Array.isArray(entry1.heroInfo) && entry1.heroInfo.length >= 1);
+      assert.ok(Array.isArray(entry1.heroInfo) && entry1.heroInfo.length === 10);
+      assert.equal(typeof entry1.guideInfo, 'string');
+      assert.equal(typeof entry1.remindInfo, 'string');
+      assert.ok(Array.isArray(entry1.battleServers) && entry1.battleServers.length === 1);
+      assert.equal(
+        typeof (entry1.heroInfo as Array<{ equipedAnim: unknown }>)[0].equipedAnim,
+        'object',
+      );
+      assert.notEqual(entry1.dobi, undefined);
+      assert.equal((entry1.currency as Record<string, number>)['50004'], 99);
 
       // 4. Room creation, join, hero select, ready -> onStartLoading
       const createResp = await tcp1.request(ROUTES.createRoom, { mode: 1, type: 5 });

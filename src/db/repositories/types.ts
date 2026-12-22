@@ -8,7 +8,7 @@ export interface UserHeroRecord {
   isUnlock: boolean;
   isPublish: boolean;
   equipedSkin: number;
-  equipedAnim: number;
+  equipedAnim: Record<string, number>;
   inningCount: number;
   inningWinCount: number;
 }
@@ -89,7 +89,7 @@ export interface UserRepository {
     value: Record<string, unknown>,
   ): UserRecord | null;
   equipHeroSkin(userId: number, heroId: number, skinId: number): void;
-  equipHeroAnim(userId: number, heroId: number, animId: number): void;
+  equipHeroAnim(userId: number, heroId: number, animId: number, subtype?: number): void;
   recordMatchOutcome(userId: number, heroIds: number[], won: boolean): void;
   searchByNameOrId(query: string, limit?: number): UserRecord[];
 }

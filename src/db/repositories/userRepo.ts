@@ -7,8 +7,10 @@ import type {
   UserRepository,
 } from './types.js';
 
-/** Default unlocked starter roster IDs compatible with Gado Fight's hero schema. */
-export const DEFAULT_HERO_IDS = [10100, 10200, 10300, 10400, 10500, 10600, 10700, 10800];
+/** Default unlocked starter roster IDs compatible with Gado Fight's hero schema (type == 1). */
+export const DEFAULT_HERO_IDS = [
+  10000, 10100, 10200, 10300, 10400, 10500, 10600, 10700, 10800, 10900,
+];
 
 const DEFAULT_VIDEO_SETTINGS = {
   isAA: true,
@@ -85,9 +87,23 @@ interface RawHeroRow {
   is_unlock: number;
   is_publish: number;
   equiped_skin: number;
-  equiped_anim: number;
+  equiped_anim: number | string;
   inning_count: number;
   inning_win_count: number;
+}
+
+function parseEquipedAnim(raw: number | string): Record<string, number> {
+  if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, number>;
+      }
+    } catch {
+      // ignore malformed json
+    }
+  }
+  return {};
 }
 
 function hashPassword(passwd: string): string {
@@ -119,7 +135,7 @@ export class SqliteUserRepository implements UserRepository {
       isUnlock: h.is_unlock === 1,
       isPublish: h.is_publish === 1,
       equipedSkin: h.equiped_skin,
-      equipedAnim: h.equiped_anim,
+      equipedAnim: parseEquipedAnim(h.equiped_anim),
       inningCount: h.inning_count,
       inningWinCount: h.inning_win_count,
     }));
@@ -147,6 +163,8 @@ export class SqliteUserRepository implements UserRepository {
       currency: {
         '50001': row.copper,
         '50002': row.diamond,
+        '50003': row.exp,
+        '50004': 99,
       },
       arenaInfo: {
         eloScore: row.elo_score,
@@ -171,7 +189,7 @@ export class SqliteUserRepository implements UserRepository {
   private seedDefaultHeroes(userId: number): void {
     const stmt = this.db.prepare(`
       INSERT OR IGNORE INTO user_heroes (user_id, hero_id, is_unlock, is_publish, equiped_skin, equiped_anim)
-      VALUES (?, ?, 1, 1, ?, 0)
+      VALUES (?, ?, 1, 1, ?, '{}')
     `);
     for (const heroId of DEFAULT_HERO_IDS) {
       stmt.run(userId, heroId, heroId);
@@ -248,6 +266,7 @@ export class SqliteUserRepository implements UserRepository {
 
     if (existing) {
       this.db.prepare('UPDATE users SET last_login_at = ? WHERE user_id = ?').run(Date.now(), existing.userId);
+      this.seedDefaultHeroes(existing.userId);
       return { user: this.findById(existing.userId)!, isCreate: false };
     }
 
@@ -325,14 +344,19 @@ export class SqliteUserRepository implements UserRepository {
       .run(userId, heroId, skinId);
   }
 
-  public equipHeroAnim(userId: number, heroId: number, animId: number): void {
+  public equipHeroAnim(userId: number, heroId: number, animId: number, subtype = 1): void {
+    const existing = this.db
+      .prepare('SELECT equiped_anim FROM user_heroes WHERE user_id = ? AND hero_id = ?')
+      .get(userId, heroId) as unknown as { equiped_anim: number | string } | undefined;
+    const animMap = existing ? parseEquipedAnim(existing.equiped_anim) : {};
+    animMap[String(subtype)] = animId;
     this.db
       .prepare(`
         INSERT INTO user_heroes (user_id, hero_id, is_unlock, is_publish, equiped_skin, equiped_anim)
         VALUES (?, ?, 1, 1, ?, ?)
         ON CONFLICT(user_id, hero_id) DO UPDATE SET equiped_anim = excluded.equiped_anim
       `)
-      .run(userId, heroId, heroId, animId);
+      .run(userId, heroId, heroId, JSON.stringify(animMap));
   }
 
   public recordMatchOutcome(userId: number, heroIds: number[], won: boolean): void {
