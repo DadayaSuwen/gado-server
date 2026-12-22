@@ -24,10 +24,12 @@ export interface RoomSlot {
     level: number;
     exp: number;
     vipGrade: number;
+    tagline: string;
     changeNameTimes?: number;
   };
   avatarInfo?: UserRecord['avatarInfo'];
   arenaInfo?: UserRecord['arenaInfo'];
+  heroId?: number;
   heroSkinIds: number[];
   heroSkinColors: number[];
   isReady: boolean;
@@ -68,9 +70,12 @@ function userToSlot(user: UserRecord): RoomSlot {
       level: user.level,
       exp: user.exp,
       vipGrade: user.vipGrade,
+      tagline: user.tagline,
       changeNameTimes: user.changeNameTimes,
     },
     avatarInfo: user.avatarInfo,
+    arenaInfo: user.arenaInfo,
+    heroId: 0,
     heroSkinIds: [0, 0, 0],
     heroSkinColors: [1, 1, 1],
     isReady: false,
@@ -272,10 +277,7 @@ export class RoomManager {
       type: battleType,
       mode,
       scene: 'huoyanshan',
-      red: {
-        ...userToSlot(user),
-        arenaInfo: user.arenaInfo,
-      },
+      red: userToSlot(user),
       blue: {
         userId: botId,
         userInfo: {
@@ -284,6 +286,7 @@ export class RoomManager {
           level: Math.max(1, user.level),
           exp: 0,
           vipGrade: 0,
+          tagline: '',
           changeNameTimes: 1,
         },
         avatarInfo: {
@@ -298,6 +301,7 @@ export class RoomManager {
           eloScore: user.arenaInfo.eloScore,
           operateScore: user.arenaInfo.operateScore,
         },
+        heroId: botHeroes[0],
         heroSkinIds: botHeroes,
         heroSkinColors: [1, 1, 1],
         isReady: true,
@@ -351,6 +355,7 @@ export class RoomManager {
     if (!slot) return null;
 
     slot.heroSkinIds = heroSkinIds.slice(0, 3);
+    slot.heroId = slot.heroSkinIds.find((id) => id > 0) ?? 0;
     if (heroSkinColors && heroSkinColors.length > 0) {
       slot.heroSkinColors = heroSkinColors.slice(0, 3);
     }

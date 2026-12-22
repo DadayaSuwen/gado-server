@@ -24,11 +24,15 @@ export function serializeRankingRecord(rec: RankingRecord): Record<string, unkno
     rankId: rec.rankLevel,
     rankLevel: rec.rankLevel,
     rankStar: rec.stars,
+    skillPoint: 0,
+    maxSkillPoint: 100,
+    activeValue: rec.score,
     score: rec.score,
     record: {
       inningCount: rec.inningCount,
       inningWinCount: rec.inningWinCount,
       inningWinRate: winRate,
+      highestInningWinStreak: 0,
     },
   };
 }

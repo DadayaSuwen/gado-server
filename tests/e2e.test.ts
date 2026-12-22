@@ -400,7 +400,15 @@ describe('End-to-end 2-player online battle flow', () => {
       const loading2 = tcp2.waitForPush(PUSH_EVENTS.onStartLoading);
       await tcp1.request(ROUTES.ready, { isReady: true });
       await tcp2.request(ROUTES.ready, { isReady: true });
-      await Promise.all([loading1, loading2]);
+      const [startMsg1] = await Promise.all([loading1, loading2]);
+      const pvpRed = startMsg1.body.red as { userInfo: { tagline: string }; arenaInfo: unknown; heroId: number };
+      const pvpBlue = startMsg1.body.blue as { userInfo: { tagline: string }; arenaInfo: unknown; heroId: number };
+      assert.equal(typeof pvpRed.userInfo.tagline, 'string');
+      assert.equal(typeof pvpBlue.userInfo.tagline, 'string');
+      assert.ok(pvpRed.arenaInfo);
+      assert.ok(pvpBlue.arenaInfo);
+      assert.equal(pvpRed.heroId, 10100);
+      assert.equal(pvpBlue.heroId, 10200);
 
       await tcp1.request(ROUTES.updateLoadingState, { progress: 100 });
       await tcp2.request(ROUTES.updateLoadingState, { progress: 100 });
@@ -713,7 +721,11 @@ describe('End-to-end 2-player online battle flow', () => {
       // 5. Ranking & leaderboard
       const rankInit = await tcp1.request(ROUTES.initRankingInfo, {});
       assert.equal(rankInit.code, 0);
-      assert.ok(Array.isArray(rankInit.rankingInfo) && (rankInit.rankingInfo as unknown[]).length === 1);
+      const rankArr = rankInit.rankingInfo as Array<{ skillPoint: number; maxSkillPoint: number; activeValue: number }>;
+      assert.ok(Array.isArray(rankArr) && rankArr.length === 1);
+      assert.equal(typeof rankArr[0].skillPoint, 'number');
+      assert.ok(rankArr[0].maxSkillPoint > 0);
+      assert.equal(typeof rankArr[0].activeValue, 'number');
       const topResp = await tcp1.request(ROUTES.getTopInfo, { types: [1, 3, 4, 5] });
       assert.equal(topResp.code, 0);
       assert.equal((topResp.tops as unknown[]).length, 4);
@@ -789,10 +801,23 @@ describe('End-to-end 2-player online battle flow', () => {
       assert.equal(findRanked.matched, false);
 
       const rankedRoom = await rankedRoomPromise;
-      const rankedBlue = rankedRoom.body.blue as { aiLevel: string; isReady: boolean; userId: number };
+      const rankedRed = rankedRoom.body.red as { userInfo: { tagline: string }; arenaInfo: unknown };
+      const rankedBlue = rankedRoom.body.blue as {
+        aiLevel: string;
+        isReady: boolean;
+        userId: number;
+        heroId: number;
+        userInfo: { tagline: string };
+        arenaInfo: unknown;
+      };
       assert.equal(rankedBlue.aiLevel, 'AI_4');
       assert.equal(rankedBlue.isReady, true);
       assert.ok(rankedBlue.userId >= 900001);
+      assert.ok(rankedBlue.heroId > 0);
+      assert.equal(typeof rankedRed.userInfo.tagline, 'string');
+      assert.equal(typeof rankedBlue.userInfo.tagline, 'string');
+      assert.ok(rankedRed.arenaInfo);
+      assert.ok(rankedBlue.arenaInfo);
 
       await tcp1.request(ROUTES.chooseHero, { heroSkinIds: [10000, 0, 0] });
       const loadingPromise = tcp1.waitForPush(PUSH_EVENTS.onStartLoading);
