@@ -5,7 +5,7 @@
  * Usage:
  *   node tools/switch-server.mjs status [--game-dir "D:/Steam/steamapps/common/鬼斗"]
  *   node tools/switch-server.mjs restore [--game-dir "..."]
- *   node tools/switch-server.mjs server --url http://127.0.0.1:8080/ [--empty-ticket] [--game-dir "..."]
+ *   node tools/switch-server.mjs server --url http://127.0.0.1:8080/ [--empty-ticket] [--window-size 640x360] [--game-dir "..."]
  *   node tools/switch-server.mjs single [--game-dir "..."]
  *
  * Notes:
@@ -13,6 +13,8 @@
  * - Never touches steam_api64.dll or SteamAPI.Init() / RestartAppIfNecessary().
  * - With --empty-ticket, patches SteamManager.Login() in-place to emit an empty ticket
  *   for private servers when Steam is in Offline Mode.
+ * - With --window-size WxH, replaces the hardcoded 1280x720 in ScreenResolutionManager
+ *   (both startup windowed mode and F5 toggle).
  * - For URLs longer than 28 chars, prints Windows hosts instructions instead of modifying #US heap.
  */
 
@@ -21,6 +23,9 @@ import path from 'node:path';
 
 const DEFAULT_GAME_DIR = 'D:/Steam/steamapps/common/鬼斗';
 const ORIG_PASSPORT_URL = 'http://passport.imxiyou.com/'; // 28 ASCII chars
+
+// ScreenResolutionManager SetStartResolution() & SetResolution() hardcoded 1280x720 windowed call
+const WINDOW_RES_ORIG_IL = Buffer.from('200005000020d002000016285505000a2a', 'hex');
 
 // Exact original IL body of SteamManager::Login() (RVA 0x28160, hdrSize 12, codeSize 120)
 const STEAM_LOGIN_ORIG_IL = Buffer.from(
@@ -71,6 +76,7 @@ function parseArgs(argv) {
   let gameDir = DEFAULT_GAME_DIR;
   let serverUrl = '';
   let emptyTicket = false;
+  let windowSize = '';
 
   for (let i = 3; i < argv.length; i++) {
     if (argv[i] === '--game-dir' && argv[i + 1]) {
@@ -79,9 +85,36 @@ function parseArgs(argv) {
       serverUrl = argv[++i];
     } else if (argv[i] === '--empty-ticket') {
       emptyTicket = true;
+    } else if (argv[i] === '--window-size' && argv[i + 1]) {
+      windowSize = argv[++i];
     }
   }
-  return { mode, gameDir, serverUrl, emptyTicket };
+  return { mode, gameDir, serverUrl, emptyTicket, windowSize };
+}
+
+function patchWindowSize(sourceBuf, sizeSpec) {
+  const m = /^(\d+)x(\d+)$/i.exec(sizeSpec.trim());
+  if (!m) {
+    throw new Error(`--window-size 格式不正确（需要 WxH，例如 640x360）: ${sizeSpec}`);
+  }
+  const width = Number.parseInt(m[1], 10);
+  const height = Number.parseInt(m[2], 10);
+  if (width < 320 || height < 200 || width > 7680 || height > 4320) {
+    throw new Error(`窗口尺寸超出合理范围: ${width}x${height}`);
+  }
+  const i1 = sourceBuf.indexOf(WINDOW_RES_ORIG_IL);
+  const i2 = i1 >= 0 ? sourceBuf.indexOf(WINDOW_RES_ORIG_IL, i1 + 1) : -1;
+  const i3 = i2 >= 0 ? sourceBuf.indexOf(WINDOW_RES_ORIG_IL, i2 + 1) : -1;
+  if (i1 === -1 || i2 === -1 || i3 !== -1) {
+    throw new Error(`无法唯一定位 ScreenResolutionManager 的 1280x720 指令 (i1=${i1}, i2=${i2}, i3=${i3})`);
+  }
+  const out = Buffer.from(sourceBuf);
+  const replacement = Buffer.from(WINDOW_RES_ORIG_IL);
+  replacement.writeInt32LE(width, 1);
+  replacement.writeInt32LE(height, 6);
+  replacement.copy(out, i1);
+  replacement.copy(out, i2);
+  return { out, width, height, offsets: [i1, i2] };
 }
 
 function patchEmptyTicket(sourceBuf) {
@@ -153,7 +186,7 @@ function patchPassportUrl(sourceBuf, newUrl) {
 }
 
 function main() {
-  const { mode, gameDir, serverUrl, emptyTicket } = parseArgs(process.argv);
+  const { mode, gameDir, serverUrl, emptyTicket, windowSize } = parseArgs(process.argv);
   const { dll, bak } = getPaths(gameDir);
 
   switch (mode) {
@@ -167,6 +200,15 @@ function main() {
         const hasEmptyTicket = cur.indexOf(STEAM_LOGIN_EMPTY_TICKET_IL) !== -1;
         console.log(`包含原版 PASSPORT_URL: ${hasOrigUrl}`);
         console.log(`已启用离线空票据补丁: ${hasEmptyTicket}`);
+        if (fs.existsSync(bak)) {
+          const orig = fs.readFileSync(bak);
+          const resOff = orig.indexOf(WINDOW_RES_ORIG_IL);
+          if (resOff !== -1) {
+            const w = cur.readInt32LE(resOff + 1);
+            const h = cur.readInt32LE(resOff + 6);
+            console.log(`默认窗口分辨率: ${w}x${h}`);
+          }
+        }
       }
       return;
     }
@@ -189,14 +231,19 @@ function main() {
       const patched = patchPassportUrl(source, serverUrl);
       if (patched) {
         let finalBuf = patched.out;
-        let ticketMsg = '';
+        let extraMsg = '';
         if (emptyTicket) {
           const tp = patchEmptyTicket(finalBuf);
           finalBuf = tp.out;
-          ticketMsg = `，已启用空票据登录补丁 (offset=0x${tp.offset.toString(16)})`;
+          extraMsg += `，已启用空票据登录补丁 (offset=0x${tp.offset.toString(16)})`;
+        }
+        if (windowSize) {
+          const wp = patchWindowSize(finalBuf, windowSize);
+          finalBuf = wp.out;
+          extraMsg += `，窗口分辨率已设为 ${wp.width}x${wp.height} (offsets=0x${wp.offsets[0].toString(16)},0x${wp.offsets[1].toString(16)})`;
         }
         fs.writeFileSync(dll, finalBuf);
-        console.log(`已将客户端 PASSPORT_URL 指向: ${patched.normalized} (offset=0x${patched.offset.toString(16)})${ticketMsg}`);
+        console.log(`已将客户端 PASSPORT_URL 指向: ${patched.normalized} (offset=0x${patched.offset.toString(16)})${extraMsg}`);
         console.log('注意: 请确保目标服务器 HTTP/TCP/KCP 端口已放行。');
       }
       return;
