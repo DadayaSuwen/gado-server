@@ -52,6 +52,17 @@ export class KcpBattleServer {
     return this.rooms.size;
   }
 
+  public closeClientByConvOrUser(userId: number): void {
+    for (const [key, client] of this.clients.entries()) {
+      if (client.conv === userId || client.userId === userId) {
+        if (client.room && client.userId !== null) {
+          client.room.removePeer(client.userId);
+        }
+        this.clients.delete(key);
+      }
+    }
+  }
+
   public registerBattleRoom(meta: BattleRoomMeta): BattleRoom {
     const existing = this.rooms.get(meta.conv);
     if (existing) {
@@ -346,7 +357,7 @@ export class KcpBattleServer {
       }
 
       default: {
-        this.logger.debug('Unhandled KCP route', { route: msg.route });
+        this.logger.warn('Unhandled KCP route', { route: msg.route, conv: client.conv });
         if (msg.type === MessageType.REQUEST) {
           client.respond(msg.id, { code: 0 });
         }

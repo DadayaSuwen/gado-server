@@ -4,6 +4,7 @@ import type {
   FriendRepository,
   UserRepository,
 } from '../db/repositories/types.js';
+import type { KcpBattleServer } from '../kcp/server.js';
 import { registerEntryHandlers } from './handlers/entryHandler.js';
 import { registerFriendHandlers } from './handlers/friendHandler.js';
 import { registerMatchHandlers } from './handlers/matchHandler.js';
@@ -20,12 +21,13 @@ export interface RouterDeps {
   friends: FriendRepository;
   battles: BattleRecordRepository;
   rooms: RoomManager;
+  kcpServer: KcpBattleServer;
 }
 
 export function registerAllLobbyHandlers(deps: RouterDeps): void {
   registerEntryHandlers(deps.lobby, deps.users, deps.config);
   registerMatchHandlers(deps.lobby, deps.rooms);
-  registerUserHandlers(deps.lobby, deps.users, deps.battles, deps.config);
+  registerUserHandlers(deps.lobby, deps.users, deps.battles, deps.kcpServer, deps.config);
   registerStoryHandlers(deps.lobby, deps.users);
   registerFriendHandlers(deps.lobby, deps.users, deps.friends, deps.rooms);
   registerStubHandlers(deps.lobby);

@@ -7,6 +7,8 @@ export function buildEntryPayload(user: UserRecord, config: ServerConfig): Recor
   const rawGuide = typeof user.guideInfo.raw === 'string' ? user.guideInfo.raw : '-1;1;2;';
   const guideInfo = rawGuide.split(';').includes('-1') ? rawGuide : `-1;${rawGuide}`;
   const remindInfo = typeof user.remindInfo.raw === 'string' ? user.remindInfo.raw : '';
+  const comboInfo = typeof user.comboInfo.raw === 'string' ? user.comboInfo.raw : '';
+  const teachInfo = typeof user.teachInfo.raw === 'string' ? user.teachInfo.raw : '';
 
   return {
     code: 0,
@@ -18,6 +20,7 @@ export function buildEntryPayload(user: UserRecord, config: ServerConfig): Recor
       level: user.level,
       exp: user.exp,
       vipGrade: user.vipGrade,
+      changeNameTimes: user.changeNameTimes,
     },
     avatarInfo: user.avatarInfo,
     videoSettings: user.videoSettings,
@@ -72,8 +75,8 @@ export function buildEntryPayload(user: UserRecord, config: ServerConfig): Recor
     dobiInfo: {},
     guideInfo,
     remindInfo,
-    comboInfo: user.comboInfo,
-    teachInfo: user.teachInfo,
+    comboInfo,
+    teachInfo,
     storyProgress: user.storyProgress,
   };
 }

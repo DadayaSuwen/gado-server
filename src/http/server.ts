@@ -28,6 +28,20 @@ function formatHostPort(host: string, port: number): string {
   return port === 80 ? host : `${host}:${port}`;
 }
 
+async function drainRequestBody(req: IncomingMessage, maxBytes = 65536): Promise<string> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (total < maxBytes) {
+      const slice = buf.subarray(0, maxBytes - total);
+      chunks.push(slice);
+      total += slice.length;
+    }
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 export class HttpGateway {
   public readonly server: http.Server;
   private readonly startedAt = Date.now();
@@ -140,6 +154,27 @@ export class HttpGateway {
         return;
       }
 
+      case '/announcement': {
+        sendJson(res, 200, {
+          code: 0,
+          announcement: [],
+        });
+        return;
+      }
+
+      case '/errorLog': {
+        await drainRequestBody(req);
+        logger.debug('HTTP /errorLog received');
+        sendJson(res, 200, { code: 0 });
+        return;
+      }
+
+      case '/iapVerify': {
+        await drainRequestBody(req);
+        sendJson(res, 200, { code: 0 });
+        return;
+      }
+
       case '/register': {
         const deviceId = params.get('deviceId') ?? 'unknown-device';
         const accName = params.get('accName') ?? '';
@@ -175,6 +210,18 @@ export class HttpGateway {
         const passwd = params.get('passwd') ?? undefined;
         const accType = Number.parseInt(params.get('accType') ?? '1', 10) || 1;
         const channelId = Number.parseInt(params.get('channelId') ?? '1', 10) || 1;
+        let displayName: string | undefined;
+        const platdataRaw = params.get('platdata');
+        if (platdataRaw) {
+          try {
+            const parsed = JSON.parse(platdataRaw) as Record<string, unknown>;
+            if (typeof parsed.userName === 'string' && parsed.userName.trim() !== '') {
+              displayName = parsed.userName.trim();
+            }
+          } catch {
+            // ignore malformed platdata
+          }
+        }
 
         const { user, isCreate } = users.loginOrCreate({
           deviceId,
@@ -183,6 +230,7 @@ export class HttpGateway {
           passwd,
           accType,
           channelId,
+          displayName,
         });
         this.lastLoginUser.set(String(user.userId), isCreate);
         logger.info('HTTP /login', { userId: user.userId, deviceId, accType, isCreate });
@@ -247,6 +295,7 @@ export class HttpGateway {
           sendJson(res, 200, {});
           return;
         }
+        logger.warn('HTTP 404 unknown endpoint', { method: req.method, pathname, query: url.search });
         sendJson(res, 404, { code: 404, errMsg: `Unknown endpoint: ${pathname}` });
       }
     }

@@ -1,5 +1,6 @@
 import type { ServerConfig } from '../../config.js';
 import type { BattleRecordRepository, UserRepository } from '../../db/repositories/types.js';
+import type { KcpBattleServer } from '../../kcp/server.js';
 import { ROUTES } from '../../protocol/routes.js';
 import type { LobbyServer } from '../session.js';
 import { buildEntryPayload } from './entryHandler.js';
@@ -8,6 +9,7 @@ export function registerUserHandlers(
   lobby: LobbyServer,
   users: UserRepository,
   battles: BattleRecordRepository,
+  kcpServer: KcpBattleServer,
   config: ServerConfig,
 ): void {
   const jsonSettingHandler = (
@@ -45,8 +47,18 @@ export function registerUserHandlers(
     }
     return { code: 0 };
   });
-  lobby.registerHandler(ROUTES.saveComboInfo, jsonSettingHandler('comboInfo'));
-  lobby.registerHandler(ROUTES.saveTeachInfo, jsonSettingHandler('teachInfo'));
+  lobby.registerHandler(ROUTES.saveComboInfo, (session, msg) => {
+    if (session.userId !== null) {
+      users.updateJsonField(session.userId, 'comboInfo', { raw: String(msg.body.comboInfo ?? '') });
+    }
+    return { code: 0 };
+  });
+  lobby.registerHandler(ROUTES.saveTeachInfo, (session, msg) => {
+    if (session.userId !== null) {
+      users.updateJsonField(session.userId, 'teachInfo', { raw: String(msg.body.teachInfo ?? '') });
+    }
+    return { code: 0 };
+  });
 
   lobby.registerHandler(ROUTES.getMatchSettings, (session) => {
     const user = session.userId !== null ? users.findById(session.userId) : null;
@@ -57,8 +69,23 @@ export function registerUserHandlers(
     if (session.userId === null) return { code: 401, errMsg: '未登录' };
     const userName = typeof msg.body.userName === 'string' ? msg.body.userName.trim() : '';
     if (!userName) return { code: 1, errMsg: '昵称不能为空' };
-    users.updateProfile(session.userId, { userName });
-    return { code: 0, userName };
+    const current = users.findById(session.userId);
+    const changeNameTimes = (current?.changeNameTimes ?? 0) + 1;
+    const updated = users.updateProfile(session.userId, { userName, changeNameTimes });
+    if (updated) {
+      session.push('onUserInfoUpdate', {
+        userInfo: {
+          userId: updated.userId,
+          userName: updated.userName,
+          tagline: updated.tagline,
+          level: updated.level,
+          exp: updated.exp,
+          vipGrade: updated.vipGrade,
+          changeNameTimes: updated.changeNameTimes,
+        },
+      });
+    }
+    return { code: 0, userName, changeNameTimes };
   });
 
   lobby.registerHandler(ROUTES.updateTagline, (session, msg) => {
@@ -159,7 +186,12 @@ export function registerUserHandlers(
   }));
 
   // Phase C extension points (return success defaults cleanly)
-  lobby.registerHandler(ROUTES.closeKcpConn, () => ({ code: 0 }));
+  lobby.registerHandler(ROUTES.closeKcpConn, (session) => {
+    if (session.userId !== null) {
+      kcpServer.closeClientByConvOrUser(session.userId);
+    }
+    return { code: 0 };
+  });
   lobby.registerHandler(ROUTES.selectBattleServer, () => ({
     code: 0,
     ip: config.publicHost,

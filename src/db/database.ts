@@ -115,6 +115,9 @@ const MIGRATIONS: string[] = [
     FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
   );
   `,
+  `
+  ALTER TABLE users ADD COLUMN change_name_times INTEGER NOT NULL DEFAULT 1;
+  `,
 ];
 
 export class GameDatabase {

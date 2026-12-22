@@ -64,6 +64,7 @@ export async function startServer(overrides: Partial<ServerConfig> = {}): Promis
     friends,
     battles,
     rooms: roomManager,
+    kcpServer,
   });
 
   const httpGateway = new HttpGateway({

@@ -293,6 +293,18 @@ describe('End-to-end 2-player online battle flow', () => {
       assert.equal(md5Res.status, 200);
       assert.deepEqual(await md5Res.json(), {});
 
+      const annRes = await fetch(`${httpBase}/announcement?channelId=8&deviceId=dev-p1`);
+      assert.equal(annRes.status, 200);
+      assert.deepEqual(await annRes.json(), { code: 0, announcement: [] });
+
+      const errLogRes = await fetch(`${httpBase}/errorLog`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify([{ logType: 1, log: 'test error log' }]),
+      });
+      assert.equal(errLogRes.status, 200);
+      assert.deepEqual(await errLogRes.json(), { code: 0 });
+
       // 2. Two players login & selectServer
       const login1 = (await (await fetch(`${httpBase}/login?deviceId=dev-p1&accType=1`)).json()) as {
         code: number;
@@ -327,6 +339,9 @@ describe('End-to-end 2-player online battle flow', () => {
       assert.ok((entry1.guideInfo as string).includes('-1'));
       assert.ok((entry1.guideInfo as string).includes('1'));
       assert.equal(typeof entry1.remindInfo, 'string');
+      assert.equal(typeof entry1.comboInfo, 'string');
+      assert.equal(typeof entry1.teachInfo, 'string');
+      assert.ok((entry1.userInfo as { changeNameTimes: number }).changeNameTimes >= 1);
       assert.ok(Array.isArray(entry1.battleServers) && entry1.battleServers.length === 1);
       assert.equal(
         typeof (entry1.heroInfo as Array<{ equipedAnim: unknown }>)[0].equipedAnim,
@@ -334,6 +349,31 @@ describe('End-to-end 2-player online battle flow', () => {
       );
       assert.notEqual(entry1.dobi, undefined);
       assert.equal((entry1.currency as Record<string, number>)['50004'], 99);
+
+      // Verify setUserName increments changeNameTimes and pushes onUserInfoUpdate
+      const initialChangeTimes = (entry1.userInfo as { changeNameTimes: number }).changeNameTimes;
+      const userInfoPushPromise = tcp1.waitForPush('onUserInfoUpdate');
+      const renameResp = await tcp1.request(ROUTES.setUserName, { userName: '测试大侠' });
+      assert.equal(renameResp.code, 0);
+      assert.equal(renameResp.userName, '测试大侠');
+      assert.equal(renameResp.changeNameTimes, initialChangeTimes + 1);
+      const userInfoPush = await userInfoPushPromise;
+      const pushedInfo = userInfoPush.body.userInfo as { userName: string; changeNameTimes: number };
+      assert.equal(pushedInfo.userName, '测试大侠');
+      assert.equal(pushedInfo.changeNameTimes, initialChangeTimes + 1);
+
+      // Verify closeKcpConn + KCP pingEntry/ping flow on conv = login1.userId
+      const closeKcpResp = await tcp1.request(ROUTES.closeKcpConn, { name: 'cn-1' });
+      assert.equal(closeKcpResp.code, 0);
+      const kcpPing = await TestKcpClient.connect(login1.userId, '127.0.0.1', srv.ports.kcp);
+      try {
+        const pingEntryResp = await kcpPing.request(ROUTES.pingEntry, { userId: login1.userId });
+        assert.equal(pingEntryResp.code, 0);
+        const kcpPingResp = await kcpPing.request(ROUTES.ping, { ping: 33, netType: 2 });
+        assert.equal(kcpPingResp.code, 0);
+      } finally {
+        await kcpPing.close();
+      }
 
       // 4. Room creation, join, hero select, ready -> onStartLoading
       const createResp = await tcp1.request(ROUTES.createRoom, { battleMode: 1, type: 5 });

@@ -25,6 +25,7 @@ export interface UserRecord {
   level: number;
   exp: number;
   vipGrade: number;
+  changeNameTimes: number;
   avatarInfo: {
     avatar: {
       type: number;
@@ -60,6 +61,7 @@ export interface LoginOrRegisterInput {
   passwd?: string;
   accType?: number;
   channelId?: number;
+  displayName?: string;
 }
 
 export interface UserRepository {
@@ -71,7 +73,10 @@ export interface UserRepository {
     user: UserRecord;
     error?: string;
   };
-  updateProfile(userId: number, patch: Partial<Pick<UserRecord, 'userName' | 'tagline' | 'level' | 'exp'>>): UserRecord | null;
+  updateProfile(
+    userId: number,
+    patch: Partial<Pick<UserRecord, 'userName' | 'tagline' | 'level' | 'exp' | 'changeNameTimes'>>,
+  ): UserRecord | null;
   updateAvatar(userId: number, patch: Partial<UserRecord['avatarInfo']['avatar']>): UserRecord | null;
   updateJsonField(
     userId: number,

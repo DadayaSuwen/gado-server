@@ -60,6 +60,7 @@ interface RawUserRow {
   level: number;
   exp: number;
   vip_grade: number;
+  change_name_times: number;
   avatar_type: number;
   avatar_id: number;
   frame_id: number;
@@ -152,6 +153,7 @@ export class SqliteUserRepository implements UserRepository {
       level: row.level,
       exp: row.exp,
       vipGrade: row.vip_grade,
+      changeNameTimes: row.change_name_times ?? 1,
       avatarInfo: {
         avatar: {
           type: row.avatar_type,
@@ -226,7 +228,11 @@ export class SqliteUserRepository implements UserRepository {
 
     const userId = Number(result.lastInsertRowid);
     if (!accName) {
-      this.db.prepare('UPDATE users SET user_name = ? WHERE user_id = ?').run(`侠客${userId}`, userId);
+      const displayName =
+        input.displayName && input.displayName.trim() !== ''
+          ? input.displayName.trim().slice(0, 14)
+          : `侠客${userId}`;
+      this.db.prepare('UPDATE users SET user_name = ? WHERE user_id = ?').run(displayName, userId);
     }
     this.seedDefaultHeroes(userId);
     return this.findById(userId)!;
@@ -285,17 +291,20 @@ export class SqliteUserRepository implements UserRepository {
 
   public updateProfile(
     userId: number,
-    patch: Partial<Pick<UserRecord, 'userName' | 'tagline' | 'level' | 'exp'>>,
+    patch: Partial<Pick<UserRecord, 'userName' | 'tagline' | 'level' | 'exp' | 'changeNameTimes'>>,
   ): UserRecord | null {
     const current = this.findById(userId);
     if (!current) return null;
     this.db
-      .prepare('UPDATE users SET user_name = ?, tagline = ?, level = ?, exp = ? WHERE user_id = ?')
+      .prepare(
+        'UPDATE users SET user_name = ?, tagline = ?, level = ?, exp = ?, change_name_times = ? WHERE user_id = ?',
+      )
       .run(
         patch.userName ?? current.userName,
         patch.tagline ?? current.tagline,
         patch.level ?? current.level,
         patch.exp ?? current.exp,
+        patch.changeNameTimes ?? current.changeNameTimes,
         userId,
       );
     return this.findById(userId);

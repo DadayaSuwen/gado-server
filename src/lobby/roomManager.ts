@@ -12,6 +12,7 @@ export interface RoomSlot {
     level: number;
     exp: number;
     vipGrade: number;
+    changeNameTimes?: number;
   };
   avatarInfo?: UserRecord['avatarInfo'];
   heroSkinIds: number[];
@@ -52,6 +53,7 @@ function userToSlot(user: UserRecord): RoomSlot {
       level: user.level,
       exp: user.exp,
       vipGrade: user.vipGrade,
+      changeNameTimes: user.changeNameTimes,
     },
     avatarInfo: user.avatarInfo,
     heroSkinIds: [0, 0, 0],

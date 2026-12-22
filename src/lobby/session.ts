@@ -208,7 +208,7 @@ export class LobbyServer {
 
     const handler = this.handlers.get(msg.route);
     if (!handler) {
-      this.logger.debug('Unhandled TCP route (returning default code:0)', { route: msg.route });
+      this.logger.warn('Unhandled TCP route (returning default code:0)', { route: msg.route });
       if (msg.type === MessageType.REQUEST) {
         session.respond(msg.id, { code: 0 });
       }
